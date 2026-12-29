@@ -514,7 +514,16 @@
         return col.getChildItems(false) || [];
       }
     }
-    const libID = (zp && typeof zp.getSelectedLibraryID === "function" && zp.getSelectedLibraryID()) || Zotero.Libraries.userLibraryID || 1;
+    let libID = (Zotero.Libraries && Zotero.Libraries.userLibraryID) || 1;
+    try {
+      if (zp && typeof zp.getSelectedLibraryIDs === "function") {
+        const ids = zp.getSelectedLibraryIDs();
+        if (Array.isArray(ids) && ids[0]) libID = ids[0];
+      } else if (zp && typeof zp.getSelectedLibraryID === "function") {
+        const singleId = zp.getSelectedLibraryID();
+        if (singleId) libID = singleId;
+      }
+    } catch (_) {}
     if (typeof Zotero.Items.getAll === "function") {
       try {
         return (await Zotero.Items.getAll(libID, false, false)) || [];
@@ -810,16 +819,52 @@
     };
   }
 
+  let _cachedChronicleReport = null;
+
+  function computeAndCacheChronicleReport(idx) {
+    if (!idx || typeof idx !== "object") return _cachedChronicleReport;
+    const metrics = qdaCore && typeof qdaCore.computeQualitativeChronicleMetrics === "function"
+      ? qdaCore.computeQualitativeChronicleMetrics(idx, { codeDefs: idx.codeDefs }, _irbMemoryStore)
+      : {
+          hasRun: Array.isArray(idx.segments) && idx.segments.length > 0,
+          irbArmed: _irbMemoryStore.enabled,
+          metrics: {
+            codebookEntries: Array.isArray(idx.flatCodes) ? idx.flatCodes.length : 0,
+            codedSegments: Array.isArray(idx.segments) ? idx.segments.length : 0,
+            analyticalMemos: Array.isArray(idx.memos) ? idx.memos.length : 0,
+            irbShieldRules: (_irbMemoryStore.entries || []).length,
+          },
+        };
+    const report = {
+      level: "L1.5",
+      pluginId: PLUGIN_ID,
+      pluginName: "Qualitative Studio (Zotero)",
+      hasRun: Boolean(metrics.hasRun),
+      hasActivity: Boolean(metrics.hasRun),
+      headline: `${metrics.metrics.codebookEntries} codes · ${metrics.metrics.codedSegments} coded segments · ${metrics.metrics.analyticalMemos} memos${metrics.irbArmed ? " · IRB Shield Armed" : ""}`,
+      summary: `${metrics.metrics.codebookEntries} codes · ${metrics.metrics.codedSegments} coded segments · ${metrics.metrics.analyticalMemos} memos${metrics.irbArmed ? " · IRB Shield Armed" : ""}`,
+      metrics: metrics.metrics,
+      slotDistribution: metrics.slotDistribution || {},
+    };
+    _cachedChronicleReport = report;
+    try {
+      setPref("chronicleReportJson", JSON.stringify(report));
+    } catch (_) {}
+    return report;
+  }
+
   async function harvestLibraryIndex(opts) {
     await loadIrbStore();
     const items = await collectScopeItems(opts);
-    return buildQualitativeIndexFromItems(items, {
+    const built = buildQualitativeIndexFromItems(items, {
       codeDefs: getCodeDefinitions(),
       includePdfAnnotations: Boolean(getPref("includePdfAnnotations", true)),
       includeItemTags: Boolean(getPref("includeItemTags", true)),
       memoTag: String(getPref("memoTag", "#qualitative-memo")),
       transcriptTag: String(getPref("transcriptTag", "#qualitative-transcript")),
     });
+    computeAndCacheChronicleReport(built);
+    return built;
   }
 
   // ── 5. Write-Back Actions (Notes, Refactoring, Memos, Transcripts, Loom Bridge) ──
@@ -1053,33 +1098,42 @@
     };
   }
 
-  async function getChronicleLevelReport() {
+  function getChronicleLevelReport() {
+    if (_cachedChronicleReport) return _cachedChronicleReport;
     try {
-      const idx = await harvestLibraryIndex({});
-      const metrics = qdaCore && typeof qdaCore.computeQualitativeChronicleMetrics === "function"
-        ? qdaCore.computeQualitativeChronicleMetrics(idx, { codeDefs: idx.codeDefs }, _irbMemoryStore)
-        : {
-            hasRun: idx.segments.length > 0,
-            irbArmed: _irbMemoryStore.enabled,
-            metrics: {
-              codebookEntries: idx.flatCodes.length,
-              codedSegments: idx.segments.length,
-              analyticalMemos: idx.memos.length,
-              irbShieldRules: (_irbMemoryStore.entries || []).length,
-            },
-          };
-      return {
-        level: "L1.5",
-        pluginId: PLUGIN_ID,
-        pluginName: "Qualitative Studio (Zotero)",
-        hasActivity: Boolean(metrics.hasRun),
-        summary: `${metrics.metrics.codebookEntries} codes · ${metrics.metrics.codedSegments} coded segments · ${metrics.metrics.analyticalMemos} memos${metrics.irbArmed ? " · IRB Shield Armed" : ""}`,
-        metrics: metrics.metrics,
-        slotDistribution: metrics.slotDistribution || {},
-      };
-    } catch (_) {
-      return { level: "L1.5", pluginId: PLUGIN_ID, hasActivity: false, metrics: {} };
-    }
+      const raw = String(getPref("chronicleReportJson", "") || "");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          _cachedChronicleReport = parsed;
+          return parsed;
+        }
+      }
+    } catch (_) {}
+    const defs = getCodeDefinitions();
+    const defCount = defs && typeof defs === "object" ? Object.keys(defs).length : 0;
+    const irbRules = (_irbMemoryStore && Array.isArray(_irbMemoryStore.entries)) ? _irbMemoryStore.entries.length : 0;
+    const hasActivity = defCount > 0;
+    return {
+      level: "L1.5",
+      pluginId: PLUGIN_ID,
+      pluginName: "Qualitative Studio (Zotero)",
+      hasRun: hasActivity,
+      hasActivity,
+      headline: hasActivity
+        ? `${defCount} registered codebook entry/entries${_irbMemoryStore.enabled ? " · IRB Shield Armed" : ""}`
+        : "Open Qualitative Studio in Zotero to harvest codes & memos",
+      summary: hasActivity
+        ? `${defCount} registered codebook entry/entries${_irbMemoryStore.enabled ? " · IRB Shield Armed" : ""}`
+        : "Open Qualitative Studio in Zotero to harvest codes & memos",
+      metrics: {
+        codebookEntries: defCount,
+        codedSegments: 0,
+        analyticalMemos: 0,
+        irbShieldRules: irbRules,
+      },
+      slotDistribution: {},
+    };
   }
 
   // ── 6. Window, Preferences, Menus & ResearcherSuiteRegistry ──────────────
@@ -1173,7 +1227,16 @@
     const key = km[1].toUpperCase();
     const zp = Zotero.getActiveZoteroPane && Zotero.getActiveZoteroPane();
     const candidateLibs = [];
-    const activeLib = (zp && zp.getSelectedLibraryID && zp.getSelectedLibraryID()) || (Zotero.Libraries && Zotero.Libraries.userLibraryID) || 1;
+    let activeLib = (Zotero.Libraries && Zotero.Libraries.userLibraryID) || 1;
+    try {
+      if (zp && typeof zp.getSelectedLibraryIDs === "function") {
+        const ids = zp.getSelectedLibraryIDs();
+        if (Array.isArray(ids) && ids[0]) activeLib = ids[0];
+      } else if (zp && typeof zp.getSelectedLibraryID === "function") {
+        const singleId = zp.getSelectedLibraryID();
+        if (singleId) activeLib = singleId;
+      }
+    } catch (_) {}
     candidateLibs.push(activeLib);
     if (Zotero.Libraries && Zotero.Libraries.userLibraryID && !candidateLibs.includes(Zotero.Libraries.userLibraryID)) {
       candidateLibs.push(Zotero.Libraries.userLibraryID);
