@@ -21,7 +21,7 @@ python3 build.py
 - Keep `addon/content/organon-core.js`, `addon/content/blueprint-core.js`, and `addon/content/irb-shield-core.js` byte-identical (`cmp -s`) with `obsidian-atelier-organon` and sibling repositories.
 - Keep Zotero note write-backs non-destructive (`#atelier-organon` child/standalone notes) and XSS-sanitized, and require explicit checkbox approval before writing item tags.
 - Cleanly unregister Item-Pane sections, windows, menus, and preference panes on shutdown.
-- **Shared Module Byte-Parity (`cmp -s`):** Shared pure-JS cores and cross-app `pipeline-guide-*` modules across the 16-repository Aporia Atelier suite must remain byte-identical across every consuming repository and pass all unit tests + Zero-PII checks before opening a pull request.
+- **Shared Module Byte-Parity (`cmp -s`):** Shared pure-JS cores and cross-app `pipeline-guide-*` modules across the 18-repository Aporia Atelier suite must remain byte-identical across every consuming repository and pass all unit tests + Zero-PII checks before opening a pull request.
 
 ## Pull Requests
 

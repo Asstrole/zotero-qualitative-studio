@@ -1,36 +1,124 @@
-# Qualitative Studio for Zotero 7–11
+<div align="center">
 
-<p align="center">
-  <img src="docs/aporia-atelier-pill.svg" alt="Aporia Atelier · Layer 1.5 CAQDAS" height="28"/>
-  <img src="docs/layer-badge.svg" alt="Layer 1.5 · CAQDAS" height="28"/>
-  <img src="docs/release-date-badge.svg" alt="Public Beta" height="28"/>
-</p>
+<img src="docs/aporia-atelier-pill.svg" width="308" alt="Aporia Atelier">
+<br>
+<img src="docs/aporia-atelier-orb.svg" width="140" alt="Aporia Atelier Emblem (Beta)">
+<br>
+<img src="docs/release-date-badge.svg" height="26" alt="Public Beta · Zotero 7–11 &amp; Obsidian">
 
-<p align="center">
-  <img src="docs/bento-beta-alert.svg" alt="Public Beta Notice" width="100%"/>
-</p>
+<h1>Qualitative Studio</h1>
 
-**Qualitative Studio (`zotero-qualitative-studio@asstrole`)** brings full offline **Layer 1.5 CAQDAS** (Computer-Assisted Qualitative Data Analysis) directly inside **Zotero 7–11** — sharing byte-identical pure-JS engines (`qda-core.js`, `transcript-core.js`, `qdpx-core.js`, `irb-shield-core.js`) with `obsidian-qualitative-studio`.
+<img src="docs/layer-badge.svg" height="26" alt="L1.5 · CAQDAS">
+
+<p><strong>Layer 1.5 · CAQDAS Workbench Suite Plugin for Aporia Atelier</strong><br>
+<sub>Zotero 7–11 · <code>v1.0.0</code> · Local-First · Verbatim-Grounded · Companion: <a href="https://github.com/Asstrole/obsidian-qualitative-studio">Obsidian Edition</a></sub></p>
+
+<p><sub><a href="https://github.com/Asstrole/obsidian-taxonomy-zotero-sync">L0 · Zotero Desk</a> · <a href="https://github.com/Asstrole/zotero-library-sentinel">L0 · Sentinel</a> · <a href="https://github.com/Asstrole/zotero-taxonomy-notetaker">L1 · Note-Taker</a> · <strong>L1.5 · Qualitative</strong> · <a href="https://github.com/Asstrole/zotero-taxonomy-triage">L2 · Triage</a> · <a href="https://github.com/Asstrole/zotero-taxonomy-constellation">L3 · Constellation</a> · <a href="https://github.com/Asstrole/zotero-evidence-loom">L3.5 · Loom</a> · <a href="https://github.com/Asstrole/zotero-citation-provenance">L4 · Provenance</a> · <a href="https://github.com/Asstrole/zotero-atelier-organon">L5 · Organon</a> · <a href="https://github.com/Asstrole/obsidian-vault-fleet-sync">Fleet Sync</a> · <a href="https://github.com/Asstrole/aporia-atelier-mcp">MCP</a></sub></p>
+
+<p><sub><strong>Jump to:</strong> <a href="#key-capabilities">Features</a> · <a href="#60-second-quick-start">60s Demo &amp; Quick Start</a> · <a href="#zotero-only-vs-hybrid-zotero--obsidian">Zotero vs. Hybrid</a> · <a href="#privacy--network-disclosure">Privacy &amp; Security</a> · <a href="TESTING.md">Testing &amp; Status</a> · <a href="#citing-in-academic-work-apa-7th--bibtex">Cite (APA 7)</a> · <a href="CHANGELOG.md">Changelog</a></sub></p>
+
+</div>
+
+<!-- AA_BETA_CALLOUTS_START -->
+<table>
+  <tr>
+    <td width="86" align="center" valign="middle"><img src="docs/bento-beta-alert.svg" width="72" alt="Beta Alert"></td>
+    <td valign="middle"><strong>ALERT:</strong> This software is in <strong>Public Beta</strong>. Core workflows are feature-complete and heavily tested, though rough edges may remain: back up your vault and Zotero library first, and press <code>F4</code> (<strong>Organon Suite Doctor</strong>) or use the built-in reporting tools to file PII-scrubbed feedback effortlessly.</td>
+  </tr>
+  <tr>
+    <td width="86" align="center" valign="middle"><img src="docs/bento-suite-install.svg" width="72" alt="Suite Quick Install"></td>
+    <td valign="middle"><strong>NOTE:</strong> Bootstrap <strong>Vault Fleet Sync</strong> or <strong>Taxonomy Triage</strong> via <strong>BRAT</strong> (or a GitHub Release <code>.xpi</code> / <code>.zip</code>), then copy companion BRAT slugs in 1 click (or download Zotero <code>.xpi</code> releases) from <strong>Vault Fleet Sync</strong> or <strong>Taxonomy Triage&#39;s Command Center (Cockpit Tab)</strong>. Suggestions and feedback are encouraged for future updates.</td>
+  </tr>
+</table>
+<!-- AA_BETA_CALLOUTS_END -->
+
+**Layer 1.5 of the Aporia Atelier Suite**: bring 100% offline **CAQDAS** (Computer-Assisted Qualitative Data Analysis) directly inside **Zotero 7–11** with a 6-tab qualitative studio (`Codebook & segments`, `Analytical memos`, `Media & transcript`, `Matrix & saturation`, `Triangulation`, and `REFI-QDA (.qdpx)`).
+
+Shares byte-identical pure-JS engines (`qda-core.js`, `transcript-core.js`, `qdpx-core.js`, `irb-shield-core.js`) with [`obsidian-qualitative-studio`](https://github.com/Asstrole/obsidian-qualitative-studio) (`cmp -s` verified).
+
+---
 
 ## Key Capabilities
 
-1. **Hierarchical `#parent/child` Codebook & Dry-Run Refactoring:** Harvests `<mark>` highlights, `#subcode` chips, PDF annotations, and Zotero child/standalone notes into a nested codebook tree with preview-first **Rename / Merge** refactoring and a **Lincoln & Guba Codebook Evolution Sankey** audit trail.
+1. **Hierarchical `#parent/child` Codebook & Dry-Run Refactoring:** Harvests `<mark>` highlights, `#subcode` chips, Zotero PDF annotations, and child/standalone notes into a 6-level codebook tree with preview-first **Rename / Merge** refactoring, joined **`[NOTE] [⧉]`** + **`[JUMP PDF] [⧉]`** Dual-Open navigation (opening notes in a tab or new Zotero window with automatic excerpt highlighting), and a **Lincoln & Guba Codebook Evolution Sankey** audit trail.
 2. **Waveform-Synced Media & Transcript Coding:** Imports `.vtt`, `.srt`, and Whisper `.json` transcripts into Zotero notes, plays local audio/video attachments at `0.75×–2×` with an interactive SVG waveform scrubber and colored `#code` cue bands, and includes a `$0.00` synthetic 16-bit PCM Demo Interview.
 3. **Co-Occurrence Heatmap & Theoretical Saturation:** Segment- and document-level Jaccard/count co-occurrence heatmaps, saturation plateau tracking, and RFC-4180 CSV export.
-4. **Empirical × Literature Triangulation (`Send to Evidence Loom`):** Aligns coded participant quotes alongside **Confirming**, **Extending**, and **Discrepant** Zotero library literature, with 1-click handoff directly into **Evidence Loom (`zotero-evidence-loom`)** and **Colleague Share Kits**.
+4. **Empirical × Literature Triangulation (`Send to Evidence Loom`):** Aligns coded participant quotes alongside **Confirming**, **Extending**, and **Discrepant** Zotero library literature, with 1-click handoff directly into **[Evidence Loom (`zotero-evidence-loom`)](https://github.com/Asstrole/zotero-evidence-loom)** and **Colleague Share Kits**.
 5. **Air-Gapped Local IRB Pseudonym Shield & REFI-QDA 1.0 (`.qdpx` / `.qdc`):** Keeps participant pseudonym rules strictly inside your local Zotero profile directory (`aporia-irb-shield-local-only.json`, never synced to Zotero Cloud) and exports/imports `.qdpx` projects and `.qdc` codebooks compatible with NVivo, ATLAS.ti, MAXQDA, and Taguette.
 
-<p align="center">
-  <img src="docs/bento-suite-install.svg" alt="Aporia Atelier Suite Architecture" width="100%"/>
-</p>
+---
 
-## Build & Verification
+## 60-Second Quick Start
+
+1. Download **`zotero-qualitative-studio.xpi`** from the [latest GitHub Release](https://github.com/Asstrole/zotero-qualitative-studio/releases/latest).
+2. In Zotero 7–11, open **Tools → Plugins → ⚙️ → Install Plugin From File…** and select `zotero-qualitative-studio.xpi`.
+3. Open **Qualitative Studio** from the **Aporia Orb** status menu, **`Tools → Aporia Atelier Suite`**, the **`[Orb] Atelier`** item-tree column, or **`Ctrl+Shift+K`**, and click **`🧪 Demo`** (or **`Media & transcript → Load Demo Interview`**) to test hierarchical coding, audio waveform scrubbing, triangulation, and `.qdpx` export immediately with zero configuration.
+
+---
+
+## Zotero-Only vs. Hybrid Zotero + Obsidian
+
+| Workflow | Requirements | What You Get |
+|---|---|---|
+| **Zotero-Only** | `zotero-qualitative-studio.xpi` | Full 6-tab CAQDAS studio over Zotero notes & PDF highlights, `[NOTE] [⧉]` Dual-Open excerpt jumping, waveform-synced media transcripts, saturation matrices, literature triangulation, local IRB Pseudonym Shield, and REFI-QDA `.qdpx` / `.qdc` exchange. |
+| **Hybrid Zotero + Obsidian** | + `obsidian-qualitative-studio` | Byte-identical `qda-core.js`, `transcript-core.js`, `qdpx-core.js` & `irb-shield-core.js` engines (`cmp -s`), round-trip `.qdpx` / `.qdc` codebook portability, and synced `#parent/child` coding via Zotero Desk (`:23119`). |
+
+---
+
+## Privacy & Network Disclosure
+
+| Component | Network Traffic | Data Transmitted |
+|---|---|---|
+| Codebook indexing, refactoring, co-occurrence matrices, saturation curves, triangulation | **None** (100% local pure JS) | None |
+| Media waveform rendering, `.vtt`/`.srt`/Whisper `.json` parsing, synthetic demo `.wav` | **None** (100% local Web Audio / pure JS) | None |
+| IRB Pseudonym Shield (`aporia-irb-shield-local-only.json`) | **None** (air-gapped inside local Zotero profile; excluded from Zotero Cloud) | None |
+| REFI-QDA 1.0 `.qdpx` & `.qdc` export/import | **None** (pure-JS PKZIP DEFLATE) | None |
+| Zotero add-on updater (`manifest.json` `update_url`) | Standard Zotero update check | Standard add-on version check only |
+
+---
+
+## Aporia Atelier Suite
+
+| Layer | Zotero 7–11 Plugin | Obsidian / MCP Companion |
+| :---: | :--- | :--- |
+| **L0** — Library & Hygiene | [zotero-library-sentinel](https://github.com/Asstrole/zotero-library-sentinel) (`v1.3.4`) | [obsidian-taxonomy-zotero-sync](https://github.com/Asstrole/obsidian-taxonomy-zotero-sync) (`v1.18.4`) |
+| **L1** — Coding & Note Highlights | [zotero-taxonomy-notetaker](https://github.com/Asstrole/zotero-taxonomy-notetaker) (`v1.16.4`) | [obsidian-taxonomy-notetaker](https://github.com/Asstrole/obsidian-taxonomy-notetaker) (`v1.16.4`) |
+| **L1.5** — Plain-Markdown & Zotero CAQDAS | **zotero-qualitative-studio** (`v1.0.0`, *this repo*) | [obsidian-qualitative-studio](https://github.com/Asstrole/obsidian-qualitative-studio) (`v1.3.4`) |
+| **L2** — Verbatim Taxonomy Triage & Command Center | [zotero-taxonomy-triage](https://github.com/Asstrole/zotero-taxonomy-triage) (`v1.32.4`) | [obsidian-taxonomy-triage](https://github.com/Asstrole/obsidian-taxonomy-triage) (`v1.33.4`) |
+| **L3** — Cross-Corpus Epistemic Synthesis | [zotero-taxonomy-constellation](https://github.com/Asstrole/zotero-taxonomy-constellation) (`v1.6.4`) | [obsidian-taxonomy-constellation](https://github.com/Asstrole/obsidian-taxonomy-constellation) (`v1.12.4`) |
+| **L3.5** — Manuscript Loom & R&R Studio | [zotero-evidence-loom](https://github.com/Asstrole/zotero-evidence-loom) (`v1.0.0`) | [obsidian-evidence-loom](https://github.com/Asstrole/obsidian-evidence-loom) (`v1.4.4`) |
+| **L4** — Citation Provenance & Retraction Shield | [zotero-citation-provenance](https://github.com/Asstrole/zotero-citation-provenance) (`v1.1.4`) | [obsidian-citation-provenance](https://github.com/Asstrole/obsidian-citation-provenance) (`v1.7.4`) |
+| **L5** — AI Workbench, Fleet & MCP | [zotero-atelier-organon](https://github.com/Asstrole/zotero-atelier-organon) (`v1.1.4`) | [obsidian-atelier-organon](https://github.com/Asstrole/obsidian-atelier-organon) (`v1.0.4`) · [Vault Fleet Sync](https://github.com/Asstrole/obsidian-vault-fleet-sync) (`v2.0.4`) · [MCP](https://github.com/Asstrole/aporia-atelier-mcp) (`v1.2.0` · 33 tools · 6 resources) |
+
+---
+
+## Citing in Academic Work (APA 7th & BibTeX)
+
+Machine-readable citation metadata is available in [`CITATION.cff`](CITATION.cff) (used by GitHub's *Cite this repository* sidebar), and offline test scope plus Public Beta limitations are documented in [`TESTING.md`](TESTING.md).
+
+**APA 7th Edition (§10.10 Computer Software):**
+> Aporia Atelier. (2026). *Qualitative Studio for Zotero 7–11* (Version 1.0.0) [Computer software]. https://github.com/Asstrole/zotero-qualitative-studio
+
+**BibTeX:**
+```bibtex
+@software{aporia_atelier_zotero_qualitative_studio_2026,
+  author  = {{Aporia Atelier}},
+  title   = {Qualitative Studio for Zotero 7--11},
+  version = {1.0.0},
+  year    = {2026},
+  url     = {https://github.com/Asstrole/zotero-qualitative-studio},
+  license = {MIT}
+}
+```
+
+**Sample Methods-Section Transparency Note (adapt as needed):**
+> Qualitative coding, reflexive analytical memoing, and literature triangulation were conducted locally inside Zotero using *Qualitative Studio for Zotero 7–11* (Aporia Atelier, 2026) with local participant pseudonymization, codebook evolution audit logging, and REFI-QDA 1.0 (`.qdpx`) archival export.
+
+## Development & Verification
 
 ```bash
 node --test test/*.test.js
-python3 build.py
+PII_PATTERNS_FILE=/path/to/.pii-patterns python3 build.py
 ```
 
-## License
-
-MIT © Aporia Atelier
+Licensed under the [MIT License](LICENSE).
