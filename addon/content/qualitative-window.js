@@ -291,7 +291,155 @@
     statusMsg: "",
     statusErr: false,
     activeModal: null,
+    scrollPos: { codeList: 0, segList: 0, cueList: 0, empList: 0, litList: 0 },
+    _searchTimer: null,
+    _audioTickMs: 0,
   };
+
+  const PROGRESSIVE_BATCH = 60;
+
+  /**
+   * Mounts items into a scrollable list in 60-item batches using DocumentFragment and
+   * automatically appends the next batch when scrolling near the bottom (`{ passive: true }`).
+   */
+  function mountProgressiveList(doc, listEl, items, buildRowFn, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const batchSize = o.batchSize || PROGRESSIVE_BATCH;
+    const total = Array.isArray(items) ? items.length : 0;
+    let rendered = 0;
+    let moreBtn = null;
+
+    const appendNextBatch = () => {
+      if (rendered >= total) {
+        if (moreBtn && moreBtn.parentNode) moreBtn.remove();
+        moreBtn = null;
+        return;
+      }
+      if (moreBtn && moreBtn.parentNode) moreBtn.remove();
+      const end = Math.min(total, rendered + batchSize);
+      const frag = doc.createDocumentFragment();
+      for (let i = rendered; i < end; i++) {
+        const node = buildRowFn(items[i], i);
+        if (node) frag.appendChild(node);
+      }
+      rendered = end;
+      if (rendered < total) {
+        moreBtn = el(
+          doc,
+          "button",
+          "zqs-btn is-sm zqs-load-more-btn",
+          `Showing ${rendered} of ${total} — Load ${Math.min(batchSize, total - rendered)} more`
+        );
+        moreBtn.addEventListener("click", () => appendNextBatch());
+        frag.appendChild(moreBtn);
+      } else {
+        moreBtn = null;
+      }
+      listEl.appendChild(frag);
+    };
+
+    appendNextBatch();
+    if (total > batchSize) {
+      listEl.addEventListener(
+        "scroll",
+        () => {
+          if (o.scrollKey) state.scrollPos[o.scrollKey] = listEl.scrollTop;
+          if (rendered < total && listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 320) {
+            appendNextBatch();
+          }
+        },
+        { passive: true }
+      );
+    } else if (o.scrollKey) {
+      listEl.addEventListener(
+        "scroll",
+        () => {
+          state.scrollPos[o.scrollKey] = listEl.scrollTop;
+        },
+        { passive: true }
+      );
+    }
+    if (o.scrollKey && state.scrollPos[o.scrollKey] > 0) {
+      const saved = state.scrollPos[o.scrollKey];
+      window.requestAnimationFrame(() => {
+        listEl.scrollTop = saved;
+      });
+    }
+  }
+
+  /**
+   * Renders a joined Dual-Open button cluster (`[NOTE] [⧉]` or `[JUMP PDF] [⧉]`) matching
+   * Obsidian's Tab + New Window popout ergonomics.
+   */
+  function appendDualOpenButtons(doc, host, spec) {
+    const s = spec && typeof spec === "object" ? spec : {};
+    const group = el(doc, "span", "zqs-dual-open");
+    const mainCls = "zqs-btn is-sm" + (s.outline ? " is-outline" : "");
+    const mainBtn = el(doc, "button", mainCls, s.label || "NOTE");
+    mainBtn.setAttribute("type", "button");
+    if (s.tabTip) mainBtn.setAttribute("title", s.tabTip);
+    mainBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (typeof s.onOpen === "function") s.onOpen(false);
+    });
+    const winBtn = el(doc, "button", mainCls + " is-popwin", "⧉");
+    winBtn.setAttribute("type", "button");
+    winBtn.setAttribute("title", s.winTip || "Open in a standalone New Window (keeps Qualitative Studio in view)");
+    winBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (typeof s.onOpen === "function") s.onOpen(true);
+    });
+    group.append(mainBtn, winBtn);
+    host.appendChild(group);
+    return group;
+  }
+
+  function appendSegmentSourceButtons(doc, actRow, seg, api) {
+    const hasNote = Boolean(
+      seg &&
+      (seg.noteKey ||
+        seg.noteItemID ||
+        seg.sourceKind === "zotero-note" ||
+        (api && api.extractReferencedNoteKey && api.extractReferencedNoteKey([seg.docPath, ...(seg.codes || [])])))
+    );
+    if (hasNote) {
+      appendDualOpenButtons(doc, actRow, {
+        label: "NOTE",
+        tabTip: "Open Zotero Note in a Tab and highlight this excerpt",
+        winTip: "Open Zotero Note in a standalone New Window (keeps Qualitative Studio in view)",
+        onOpen: (inWin) => {
+          if (state.isDemoActive) {
+            setStatus(`Demo excerpt (${seg.docTitle || "Synthetic Note"}): "${String(seg.text || "").slice(0, 90)}…"`, false);
+            render();
+            return;
+          }
+          if (api && typeof api.openZoteroNote === "function") {
+            void api.openZoteroNote(seg, { openInWindow: inWin, excerptText: seg.text || "" });
+          } else if (api && seg.docPath) {
+            api.openZoteroUri(seg.docPath, { openInWindow: inWin, preferNote: true, excerptText: seg.text || "" });
+          }
+        },
+      });
+    }
+    if (seg && seg.pdfUri) {
+      appendDualOpenButtons(doc, actRow, {
+        label: "JUMP PDF",
+        outline: true,
+        tabTip: "Open PDF at this page and highlight in a Zotero Reader Tab",
+        winTip: "Open PDF at this page and highlight in a standalone Zotero Reader Window",
+        onOpen: (inWin) => {
+          if (api) api.openZoteroUri(seg.pdfUri, { openInWindow: inWin });
+        },
+      });
+    }
+    if (!hasNote && !(seg && seg.pdfUri) && seg && seg.docPath && seg.docPath.startsWith("zotero://")) {
+      const itemBtn = el(doc, "button", "zqs-btn is-sm", "ITEM ↗");
+      itemBtn.setAttribute("type", "button");
+      itemBtn.setAttribute("title", "Select bibliographic item in Zotero Library");
+      itemBtn.addEventListener("click", () => api && api.openZoteroUri(seg.docPath));
+      actRow.appendChild(itemBtn);
+    }
+  }
 
   function setStatus(msg, isErr) {
     state.statusMsg = String(msg || "");
@@ -742,9 +890,18 @@
     searchInp.setAttribute("type", "search");
     searchInp.setAttribute("placeholder", "Filter #codes or coded excerpts…");
     searchInp.value = state.searchQuery;
+    let populateCodebookLists = null;
     searchInp.addEventListener("input", () => {
       state.searchQuery = searchInp.value;
-      render();
+      state.scrollPos.codeList = 0;
+      state.scrollPos.segList = 0;
+      if (state._searchTimer) window.clearTimeout(state._searchTimer);
+      state._searchTimer = window.setTimeout(() => {
+        state._searchTimer = null;
+        if (typeof populateCodebookLists === "function" && searchInp.isConnected) {
+          populateCodebookLists();
+        }
+      }, 90);
     });
     left.appendChild(searchInp);
 
@@ -805,97 +962,119 @@
     const split = el(doc, "div", "zqs-split-grid");
     const treePane = el(doc, "div", "zqs-pane");
     const treeHead = el(doc, "div", "zqs-pane-head");
-    treeHead.append(
-      el(doc, "span", "", `Hierarchical Codebook (${state.index.flatCodes.length})`),
-      el(doc, "button", "zqs-btn is-sm", "All")
-    );
-    treeHead.lastChild.addEventListener("click", () => {
+    const treeTitleSpan = el(doc, "span", "", `Hierarchical Codebook (${state.index.flatCodes.length})`);
+    const allCodesBtn = el(doc, "button", "zqs-btn is-sm", "All");
+    treeHead.append(treeTitleSpan, allCodesBtn);
+    allCodesBtn.addEventListener("click", () => {
       state.selectedCode = "";
-      render();
+      state.scrollPos.segList = 0;
+      if (typeof populateCodebookLists === "function") populateCodebookLists();
+      else render();
     });
     treePane.appendChild(treeHead);
 
     const codeList = el(doc, "div", "zqs-code-list");
-    const q = state.searchQuery.trim().toLowerCase();
-    const visibleCodes = state.index.flatCodes.filter((c) => !q || String(c.path || "").toLowerCase().includes(q));
-    if (!visibleCodes.length) {
-      const empty = el(doc, "div", "zqs-banner-desc", "No #parent/child codes indexed yet. Add #theme/subcode tags to Zotero notes or click 🧪 Demo above.");
-      codeList.appendChild(empty);
-    } else {
-      for (let i = 0; i < visibleCodes.length; i++) {
-        const node = visibleCodes[i];
-        const row = el(doc, "div", "zqs-code-row" + (state.selectedCode === node.path ? " is-selected" : ""));
-        row.style.paddingLeft = `${9 + Math.min(4, node.depth || 0) * 12}px`;
-        const leftCluster = el(doc, "div", "zqs-row");
-        const sw = el(doc, "span", "zqs-swatch");
-        sw.style.background = node.color || "#e879f9";
-        leftCluster.append(sw, el(doc, "span", "", "#" + node.path));
-        row.append(leftCluster, el(doc, "span", "zqs-chip", String(node.totalCount ?? node.directCount ?? 0)));
-        row.addEventListener("click", () => {
-          state.selectedCode = state.selectedCode === node.path ? "" : node.path;
-          render();
-        });
-        codeList.appendChild(row);
-      }
-    }
     treePane.appendChild(codeList);
     split.appendChild(treePane);
 
     const segPane = el(doc, "div", "zqs-pane");
-    const filteredSegs = state.index.segments.filter((s) => {
-      const codeOk = !state.selectedCode || (s.codes || []).some((c) => qdaCore ? qdaCore.isDescendantOrSelf(c, state.selectedCode) : c === state.selectedCode);
-      const qOk = !q || String(s.text || "").toLowerCase().includes(q) || (s.codes || []).some((c) => c.toLowerCase().includes(q));
-      return codeOk && qOk;
-    });
     const segHead = el(doc, "div", "zqs-pane-head");
-    segHead.appendChild(el(doc, "span", "", `Coded Segments (${filteredSegs.length})${state.selectedCode ? ` · #${state.selectedCode}` : ""}`));
+    const segTitleSpan = el(doc, "span", "");
     const memoCta = el(doc, "button", "zqs-btn is-sm", "+ Analytical Memo");
     memoCta.addEventListener("click", () => {
       state.activeModal = { kind: "new-memo" };
       render();
     });
-    segHead.appendChild(memoCta);
+    segHead.append(segTitleSpan, memoCta);
     segPane.appendChild(segHead);
 
     const segList = el(doc, "div", "zqs-seg-list");
-    if (!filteredSegs.length) {
-      segList.appendChild(el(doc, "div", "zqs-banner-desc", "Select a code or click 🧪 Demo in the top bar to explore coded excerpts, waveform transcripts, and literature triangulation."));
-    } else {
-      for (let i = 0; i < Math.min(120, filteredSegs.length); i++) {
-        const seg = filteredSegs[i];
-        const card = el(doc, "div", "zqs-seg-card");
-        const meta = el(doc, "div", "zqs-seg-meta");
-        meta.appendChild(el(doc, "strong", "", seg.docTitle || seg.docPath || "Zotero Note"));
-        const actRow = el(doc, "div", "zqs-row");
-        if (seg.docPath && seg.docPath.startsWith("zotero://")) {
-          const noteBtn = el(doc, "button", "zqs-btn is-sm", "NOTE ↗");
-          noteBtn.addEventListener("click", () => api && api.openZoteroUri(seg.docPath));
-          actRow.appendChild(noteBtn);
-        }
-        if (seg.pdfUri) {
-          const jmpBtn = el(doc, "button", "zqs-btn is-sm is-outline", "JUMP PDF ↗");
-          jmpBtn.addEventListener("click", () => api && api.openZoteroUri(seg.pdfUri));
-          actRow.appendChild(jmpBtn);
-        }
-        meta.appendChild(actRow);
-        card.appendChild(meta);
-        card.appendChild(el(doc, "div", "", `"${seg.text}"`));
-        const tagsRow = el(doc, "div", "zqs-row");
-        for (const c of seg.codes || []) {
-          const ch = el(doc, "span", "zqs-chip", "#" + c);
-          ch.addEventListener("click", () => {
-            state.selectedCode = c;
-            render();
-          });
-          tagsRow.appendChild(ch);
-        }
-        card.appendChild(tagsRow);
-        segList.appendChild(card);
-      }
-    }
     segPane.appendChild(segList);
     split.appendChild(segPane);
     body.appendChild(split);
+
+    populateCodebookLists = () => {
+      codeList.textContent = "";
+      segList.textContent = "";
+      const q = state.searchQuery.trim().toLowerCase();
+      const visibleCodes = state.index.flatCodes.filter((c) => !q || String(c.path || "").toLowerCase().includes(q));
+      treeTitleSpan.textContent = `Hierarchical Codebook (${visibleCodes.length})`;
+
+      if (!visibleCodes.length) {
+        codeList.appendChild(
+          el(doc, "div", "zqs-banner-desc", "No #parent/child codes indexed yet. Add #theme/subcode tags to Zotero notes or click 🧪 Demo above.")
+        );
+      } else {
+        mountProgressiveList(
+          doc,
+          codeList,
+          visibleCodes,
+          (node) => {
+            const row = el(doc, "div", "zqs-code-row" + (state.selectedCode === node.path ? " is-selected" : ""));
+            row.style.paddingLeft = `${9 + Math.min(4, node.depth || 0) * 12}px`;
+            const leftCluster = el(doc, "div", "zqs-row");
+            const sw = el(doc, "span", "zqs-swatch");
+            sw.style.background = node.color || "#e879f9";
+            leftCluster.append(sw, el(doc, "span", "", "#" + node.path));
+            row.append(leftCluster, el(doc, "span", "zqs-chip", String(node.totalCount ?? node.directCount ?? 0)));
+            row.addEventListener("click", () => {
+              state.scrollPos.codeList = codeList.scrollTop;
+              state.scrollPos.segList = 0;
+              state.selectedCode = state.selectedCode === node.path ? "" : node.path;
+              populateCodebookLists();
+            });
+            return row;
+          },
+          { batchSize: 100, scrollKey: "codeList" }
+        );
+      }
+
+      const filteredSegs = state.index.segments.filter((s) => {
+        const codeOk = !state.selectedCode || (s.codes || []).some((c) => (qdaCore ? qdaCore.isDescendantOrSelf(c, state.selectedCode) : c === state.selectedCode));
+        const qOk = !q || String(s.text || "").toLowerCase().includes(q) || String(s.docTitle || "").toLowerCase().includes(q) || (s.codes || []).some((c) => c.toLowerCase().includes(q));
+        return codeOk && qOk;
+      });
+      segTitleSpan.textContent = `Coded Segments (${filteredSegs.length})${state.selectedCode ? ` · #${state.selectedCode}` : ""}`;
+
+      if (!filteredSegs.length) {
+        segList.appendChild(
+          el(doc, "div", "zqs-banner-desc", "Select a code or click 🧪 Demo in the top bar to explore coded excerpts, waveform transcripts, and literature triangulation.")
+        );
+      } else {
+        mountProgressiveList(
+          doc,
+          segList,
+          filteredSegs,
+          (seg) => {
+            const card = el(doc, "div", "zqs-seg-card");
+            const meta = el(doc, "div", "zqs-seg-meta");
+            meta.appendChild(el(doc, "strong", "", seg.docTitle || seg.docPath || "Zotero Note"));
+            const actRow = el(doc, "div", "zqs-row");
+            appendSegmentSourceButtons(doc, actRow, seg, api);
+            meta.appendChild(actRow);
+            card.appendChild(meta);
+            card.appendChild(el(doc, "div", "", `"${seg.text}"`));
+            const tagsRow = el(doc, "div", "zqs-row");
+            for (const c of seg.codes || []) {
+              const ch = el(doc, "span", "zqs-chip", "#" + c);
+              ch.style.cursor = "pointer";
+              ch.addEventListener("click", () => {
+                state.scrollPos.codeList = codeList.scrollTop;
+                state.scrollPos.segList = 0;
+                state.selectedCode = c;
+                populateCodebookLists();
+              });
+              tagsRow.appendChild(ch);
+            }
+            card.appendChild(tagsRow);
+            return card;
+          },
+          { batchSize: PROGRESSIVE_BATCH, scrollKey: "segList" }
+        );
+      }
+    };
+
+    populateCodebookLists();
   }
 
   // ── Tab 2: Analytical Memos ───────────────────────────────────────────────
@@ -923,10 +1102,24 @@
       const card = el(doc, "div", "zqs-seg-card");
       const meta = el(doc, "div", "zqs-seg-meta");
       meta.appendChild(el(doc, "strong", "", m.title || "Analytical Memo"));
-      if (m.docPath && m.docPath.startsWith("zotero://")) {
-        const openBtn = el(doc, "button", "zqs-btn is-sm", "Open in Zotero ↗");
-        openBtn.addEventListener("click", () => api && api.openZoteroUri(m.docPath));
-        meta.appendChild(openBtn);
+      if (m.noteKey || m.noteItemID || (m.docPath && m.docPath.startsWith("zotero://"))) {
+        appendDualOpenButtons(doc, meta, {
+          label: "NOTE",
+          tabTip: "Open Analytical Memo Note in a Zotero Tab",
+          winTip: "Open Analytical Memo Note in a standalone Zotero New Window",
+          onOpen: (inWin) => {
+            if (state.isDemoActive) {
+              setStatus(`Demo memo "${m.title || "Analytical Memo"}": ${String(m.body || m.excerpt || "").slice(0, 90)}`, false);
+              render();
+              return;
+            }
+            if (api && typeof api.openZoteroNote === "function") {
+              void api.openZoteroNote(m, { openInWindow: inWin, excerptText: m.body || m.excerpt || "" });
+            } else if (api && m.docPath) {
+              api.openZoteroUri(m.docPath, { openInWindow: inWin, preferNote: true });
+            }
+          },
+        });
       }
       card.appendChild(meta);
       card.appendChild(el(doc, "div", "", m.body || m.excerpt || ""));
@@ -959,7 +1152,11 @@
     });
     a.addEventListener("timeupdate", () => {
       state.currentTimeSec = a.currentTime || 0;
-      render();
+      const now = Date.now();
+      if (state.tab === "media" && now - (state._audioTickMs || 0) >= 250) {
+        state._audioTickMs = now;
+        render();
+      }
     });
     a.addEventListener("ended", () => {
       state.isPlaying = false;
@@ -1068,6 +1265,18 @@
     transport.appendChild(row1);
 
     const activeTr = state.index.transcripts.find((t) => t.id === state.transcriptId) || state.index.transcripts[0] || null;
+    if (activeTr && !state.isDemoActive && (activeTr.noteKey || activeTr.itemID || activeTr.docPath)) {
+      appendDualOpenButtons(doc, row1, {
+        label: "NOTE",
+        tabTip: "Open Transcript Note in a Zotero Tab",
+        winTip: "Open Transcript Note in a standalone Zotero New Window",
+        onOpen: (inWin) => {
+          if (api && typeof api.openZoteroNote === "function") {
+            void api.openZoteroNote(activeTr, { openInWindow: inWin });
+          }
+        },
+      });
+    }
     const cues = (activeTr && activeTr.cues) || [];
     const maxEnd = cues.reduce((mx, c) => Math.max(mx, Number(c.endSec) || 0), 0);
     const dur = Math.max(state.durationSec || 24, maxEnd || 24);
@@ -1094,53 +1303,73 @@
     }
     body.appendChild(transport);
 
-    const cuePane = el(doc, "div", "zqs-pane");
+    const cuePane = el(doc, "div", "zqs-pane is-fill-pane");
     cuePane.appendChild(el(doc, "div", "zqs-pane-head", `Transcript cues (${cues.length})`));
     if (!cues.length) {
       cuePane.appendChild(el(doc, "div", "zqs-banner-desc", "Select a timestamped Zotero transcript note above, import a .vtt/.srt/.json file, or click Load Demo Interview."));
     } else {
       const list = el(doc, "div", "zqs-seg-list");
-      for (let i = 0; i < cues.length; i++) {
-        const cue = cues[i];
-        const card = el(doc, "div", "zqs-seg-card");
-        const meta = el(doc, "div", "zqs-seg-meta");
-        const tsBtn = el(doc, "button", "zqs-btn is-sm is-outline", trCore ? trCore.formatSecondsToTimestamp(cue.startSec, false) : `${cue.startSec}s`);
-        tsBtn.addEventListener("click", () => {
-          state.currentTimeSec = cue.startSec;
-          if (state.audioEl) state.audioEl.currentTime = cue.startSec;
-          render();
-        });
-        const leftM = el(doc, "div", "zqs-row");
-        leftM.append(tsBtn, el(doc, "strong", "", cue.speaker || "Speaker"));
-        meta.appendChild(leftM);
+      mountProgressiveList(
+        doc,
+        list,
+        cues,
+        (cue) => {
+          const card = el(doc, "div", "zqs-seg-card");
+          const meta = el(doc, "div", "zqs-seg-meta");
+          const tsBtn = el(doc, "button", "zqs-btn is-sm is-outline", trCore ? trCore.formatSecondsToTimestamp(cue.startSec, false) : `${cue.startSec}s`);
+          tsBtn.addEventListener("click", () => {
+            state.currentTimeSec = cue.startSec;
+            if (state.audioEl) state.audioEl.currentTime = cue.startSec;
+            render();
+          });
+          const leftM = el(doc, "div", "zqs-row");
+          leftM.append(tsBtn, el(doc, "strong", "", cue.speaker || "Speaker"));
+          meta.appendChild(leftM);
 
-        const codeBtn = el(doc, "button", "zqs-btn is-sm", "+ Code cue");
-        codeBtn.addEventListener("click", () => {
-          state.activeModal = {
-            kind: "register-code",
-            onPick: async (pickedCode) => {
-              if (state.isDemoActive && activeTr && trCore) {
-                activeTr.markdown = trCore.appendCodeToTranscriptLine(activeTr.markdown, cue.lineIndex, pickedCode);
-                activeTr.cues = trCore.parseMarkdownTranscriptCues(activeTr.markdown);
-                setStatus(`Coded demo cue with #${pickedCode}.`, false);
-              } else if (api && activeTr && activeTr.itemID) {
-                await api.appendCodeToZoteroTranscriptNote(activeTr.itemID, cue.lineIndex, pickedCode);
-                setStatus(`Coded transcript cue with #${pickedCode}.`, false);
-              }
-            },
-          };
-          render();
-        });
-        meta.appendChild(codeBtn);
-        card.appendChild(meta);
-        card.appendChild(el(doc, "div", "", cue.text));
-        if (cue.codes && cue.codes.length) {
-          const cr = el(doc, "div", "zqs-row");
-          for (const c of cue.codes) cr.appendChild(el(doc, "span", "zqs-chip", "#" + c));
-          card.appendChild(cr);
-        }
-        list.appendChild(card);
-      }
+          const rightM = el(doc, "div", "zqs-row");
+          if (activeTr && !state.isDemoActive && (activeTr.noteKey || activeTr.itemID || activeTr.docPath)) {
+            appendDualOpenButtons(doc, rightM, {
+              label: "NOTE",
+              tabTip: "Open Transcript Note at this cue in a Zotero Tab",
+              winTip: "Open Transcript Note at this cue in a standalone New Window",
+              onOpen: (inWin) => {
+                if (api && typeof api.openZoteroNote === "function") {
+                  void api.openZoteroNote(activeTr, { openInWindow: inWin, excerptText: cue.text || "" });
+                }
+              },
+            });
+          }
+          const codeBtn = el(doc, "button", "zqs-btn is-sm", "+ Code cue");
+          codeBtn.addEventListener("click", () => {
+            state.scrollPos.cueList = list.scrollTop;
+            state.activeModal = {
+              kind: "register-code",
+              onPick: async (pickedCode) => {
+                if (state.isDemoActive && activeTr && trCore) {
+                  activeTr.markdown = trCore.appendCodeToTranscriptLine(activeTr.markdown, cue.lineIndex, pickedCode);
+                  activeTr.cues = trCore.parseMarkdownTranscriptCues(activeTr.markdown);
+                  setStatus(`Coded demo cue with #${pickedCode}.`, false);
+                } else if (api && activeTr && activeTr.itemID) {
+                  await api.appendCodeToZoteroTranscriptNote(activeTr.itemID, cue.lineIndex, pickedCode);
+                  setStatus(`Coded transcript cue with #${pickedCode}.`, false);
+                }
+              },
+            };
+            render();
+          });
+          rightM.appendChild(codeBtn);
+          meta.appendChild(rightM);
+          card.appendChild(meta);
+          card.appendChild(el(doc, "div", "", cue.text));
+          if (cue.codes && cue.codes.length) {
+            const cr = el(doc, "div", "zqs-row");
+            for (const c of cue.codes) cr.appendChild(el(doc, "span", "zqs-chip", "#" + c));
+            card.appendChild(cr);
+          }
+          return card;
+        },
+        { batchSize: PROGRESSIVE_BATCH, scrollKey: "cueList" }
+      );
       cuePane.appendChild(list);
     }
     body.appendChild(cuePane);
@@ -1298,18 +1527,31 @@
     toolbar.appendChild(right);
     body.appendChild(toolbar);
 
-    const two = el(doc, "div", "zqs-two-col");
+    const litByDocPath = new Map((state.index.literatureRecords || []).map((r) => [r.docPath, r]));
+    const two = el(doc, "div", "zqs-two-col is-fill-split");
     const empPane = el(doc, "div", "zqs-pane");
     empPane.appendChild(el(doc, "div", "zqs-pane-head", `Empirical Participant Quotes (${tri.empiricalSegments.length})`));
     const empList = el(doc, "div", "zqs-seg-list");
-    for (const seg of tri.empiricalSegments.slice(0, 60)) {
-      const c = el(doc, "div", "zqs-seg-card");
-      c.appendChild(el(doc, "div", "zqs-seg-meta", seg.speaker || seg.docTitle || "Participant"));
-      c.appendChild(el(doc, "div", "", `"${seg.text}"`));
-      empList.appendChild(c);
-    }
     if (!tri.empiricalSegments.length) {
       empList.appendChild(el(doc, "div", "zqs-banner-desc", "No coded quotes in current filter. Click 🧪 Demo to preview Empirical × Literature Triangulation."));
+    } else {
+      mountProgressiveList(
+        doc,
+        empList,
+        tri.empiricalSegments,
+        (seg) => {
+          const c = el(doc, "div", "zqs-seg-card");
+          const meta = el(doc, "div", "zqs-seg-meta");
+          meta.appendChild(el(doc, "span", "", seg.speaker || seg.docTitle || "Participant"));
+          const actRow = el(doc, "div", "zqs-row");
+          appendSegmentSourceButtons(doc, actRow, seg, api);
+          meta.appendChild(actRow);
+          c.appendChild(meta);
+          c.appendChild(el(doc, "div", "", `"${seg.text}"`));
+          return c;
+        },
+        { batchSize: PROGRESSIVE_BATCH, scrollKey: "empList" }
+      );
     }
     empPane.appendChild(empList);
     two.appendChild(empPane);
@@ -1324,22 +1566,63 @@
       : tri.allMatches;
     litPane.appendChild(el(doc, "div", "zqs-pane-head", `Triangulated Zotero Literature (${litRows.length})`));
     const litList = el(doc, "div", "zqs-seg-list");
-    for (const m of litRows.slice(0, 60)) {
-      const c = el(doc, "div", "zqs-seg-card");
-      const meta = el(doc, "div", "zqs-seg-meta");
-      const bCls = m.bucket === "confirming" ? "is-emerald" : m.bucket === "extending" ? "is-cyan" : "is-amber";
-      meta.append(
-        el(doc, "span", `zqs-chip ${bCls}`, String(m.bucket || "match").toUpperCase()),
-        el(doc, "span", "", `@${m.citekey}${m.year ? ` (${m.year})` : ""}`),
-        el(doc, "span", "zqs-chip", `Score: ${m.score}`)
-      );
-      c.appendChild(meta);
-      c.appendChild(el(doc, "strong", "", m.title || m.citekey));
-      c.appendChild(el(doc, "div", "", `"${String(m.excerpt || "").slice(0, 260)}"`));
-      litList.appendChild(c);
-    }
     if (!litRows.length) {
       litList.appendChild(el(doc, "div", "zqs-banner-desc", "No matching Zotero literature records yet for this code."));
+    } else {
+      mountProgressiveList(
+        doc,
+        litList,
+        litRows,
+        (m) => {
+          const srcRec = litByDocPath.get(m.docPath) || null;
+          const c = el(doc, "div", "zqs-seg-card");
+          const meta = el(doc, "div", "zqs-seg-meta");
+          const bCls = m.bucket === "confirming" ? "is-emerald" : m.bucket === "extending" ? "is-cyan" : "is-amber";
+          const leftMeta = el(doc, "div", "zqs-row");
+          leftMeta.append(
+            el(doc, "span", `zqs-chip ${bCls}`, String(m.bucket || "match").toUpperCase()),
+            el(doc, "span", "", `@${m.citekey}${m.year ? ` (${m.year})` : ""}`),
+            el(doc, "span", "zqs-chip", `Score: ${m.score}`)
+          );
+          meta.appendChild(leftMeta);
+          const rightActs = el(doc, "div", "zqs-row");
+          if (srcRec && !state.isDemoActive) {
+            if (srcRec.noteKey || srcRec.noteItemID) {
+              appendDualOpenButtons(doc, rightActs, {
+                label: "NOTE",
+                tabTip: "Open linked Zotero Note in a Tab",
+                winTip: "Open linked Zotero Note in a standalone New Window",
+                onOpen: (inWin) => {
+                  if (api && typeof api.openZoteroNote === "function") {
+                    void api.openZoteroNote(srcRec, { openInWindow: inWin, excerptText: m.excerpt || "" });
+                  }
+                },
+              });
+            }
+            if (srcRec.pdfUri) {
+              const pUri = m.page ? `${srcRec.pdfUri}?page=${encodeURIComponent(m.page)}` : srcRec.pdfUri;
+              appendDualOpenButtons(doc, rightActs, {
+                label: "PDF",
+                outline: true,
+                tabTip: "Open PDF in a Zotero Reader Tab",
+                winTip: "Open PDF in a standalone Zotero Reader Window",
+                onOpen: (inWin) => api && api.openZoteroUri(pUri, { openInWindow: inWin }),
+              });
+            } else if (!srcRec.noteKey && srcRec.itemKey) {
+              const itBtn = el(doc, "button", "zqs-btn is-sm", "ITEM ↗");
+              itBtn.setAttribute("title", "Select item in Zotero Library");
+              itBtn.addEventListener("click", () => api && api.openZoteroUri(`zotero://select/library/items/${srcRec.itemKey}`));
+              rightActs.appendChild(itBtn);
+            }
+          }
+          meta.appendChild(rightActs);
+          c.appendChild(meta);
+          c.appendChild(el(doc, "strong", "", m.title || m.citekey));
+          c.appendChild(el(doc, "div", "", `"${String(m.excerpt || "").slice(0, 260)}"`));
+          return c;
+        },
+        { batchSize: PROGRESSIVE_BATCH, scrollKey: "litList" }
+      );
     }
     litPane.appendChild(litList);
     two.appendChild(litPane);
@@ -1574,13 +1857,6 @@
           render();
         });
       }
-      if (typeof pgz.bindF4DoctorShortcut === "function") {
-        pgz.bindF4DoctorShortcut(doc, {
-          stageId: "l15",
-          sourcePluginId: "zotero-qualitative-studio@asstrole",
-          sourcePluginName: "Qualitative Studio (Zotero)",
-        });
-      }
       if (typeof pgz.stackWorkspaceTitleAndStagePill === "function") {
         pgz.stackWorkspaceTitleAndStagePill(doc, titleEl, "l15", {
           tone: "l15",
@@ -1685,7 +1961,11 @@
       root.appendChild(el(doc, "div", "zqs-status" + (state.statusErr ? " is-err" : ""), state.statusMsg));
     }
 
-    const body = el(doc, "div", "zqs-body");
+    const isFillTab =
+      (state.tab === "codebook" && !state.showSankey) ||
+      state.tab === "media" ||
+      state.tab === "triangulation";
+    const body = el(doc, "div", "zqs-body" + (isFillTab ? " is-fill-body" : ""));
     const meta = TAB_BANNERS[state.tab] || TAB_BANNERS.codebook;
     const banner = el(doc, "div", "zqs-banner");
     banner.style.borderLeftColor = meta.accent;
@@ -1730,6 +2010,14 @@
   window.QualitativeStudioUI = {
     async init() {
       const api = getApi();
+      const pgz = window.AporiaPipelineGuideZotero || null;
+      if (pgz && typeof pgz.bindF4DoctorShortcut === "function") {
+        pgz.bindF4DoctorShortcut(document, {
+          stageId: "l15",
+          sourcePluginId: "zotero-qualitative-studio@asstrole",
+          sourcePluginName: "Qualitative Studio (Zotero)",
+        });
+      }
       if (api) {
         const savedTheme = String(api.getPref("themeMode", "auto") || "auto");
         state.theme =

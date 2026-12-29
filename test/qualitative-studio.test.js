@@ -193,10 +193,49 @@ test("REFI-QDA .qdpx / .qdc pure-JS round-trip, synthetic WAV demo, and IRB Shie
   await adapter.saveIrbStore({ enabled: false, entries: [] });
 });
 
-test("qualitative-window.css defines both Dark and Light theme variables with zero !important or text-decoration", () => {
+test("qualitative-window.css defines Dark & Light themes, vertical fill layout, and zero !important or text-decoration", () => {
   const css = fs.readFileSync(path.join(__dirname, "../addon/content/qualitative-window.css"), "utf8");
   assert.match(css, /\.zqs-root\[data-theme="light"\]/);
   assert.match(css, /@media\s*\(prefers-color-scheme:\s*light\)/);
+  assert.match(css, /\.zqs-dual-open/);
+  assert.ok(!css.includes("max-height: 440px"));
   assert.ok(!css.includes("!important"));
   assert.ok(!/text-decoration/i.test(css));
+});
+
+test("extractReferencedNoteKey & buildQualitativeIndexFromItems resolve #zotero/note/u/<KEY> and child note keys", () => {
+  assert.equal(adapter.extractReferencedNoteKey("#zotero/note/u/BKXPXXHZ"), "BKXPXXHZ");
+  assert.equal(adapter.extractReferencedNoteKey(["foo/bar", "zotero/note/u/62INKMHL"]), "62INKMHL");
+  const idx = adapter.buildQualitativeIndexFromItems([
+    {
+      id: 90,
+      key: "PAR90000",
+      title: "Blockchain Art Primer",
+      date: "2021",
+      childNotes: [{ id: 91, key: "CHLD9001", html: "<p><mark>Child synthesis note excerpt</mark> #theme/sub</p>" }],
+      attachments: [
+        {
+          id: 92,
+          key: "PDF90002",
+          attachmentContentType: "application/pdf",
+          getAnnotations: () => [
+            {
+              key: "ANN90003",
+              annotationPageLabel: "25",
+              annotationColor: "#2EA8E5",
+              annotationText: "A Brief Liberal-Arts History of Blockchain",
+              annotationComment: "#zotero/note/u/BKXPXXHZ",
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  const annSeg = idx.segments.find((s) => s.sourceKind === "pdf-annotation");
+  assert.ok(annSeg);
+  assert.equal(annSeg.noteKey, "BKXPXXHZ");
+  assert.match(annSeg.pdfUri, /PDF90002/);
+  const noteSeg = idx.segments.find((s) => s.sourceKind === "zotero-note");
+  assert.ok(noteSeg);
+  assert.equal(noteSeg.noteKey, "CHLD9001");
 });
