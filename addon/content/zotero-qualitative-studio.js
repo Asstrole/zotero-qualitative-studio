@@ -1055,13 +1055,27 @@
         _studioWin = null;
       }
     }
+    if (typeof Services !== "undefined" && Services.wm && typeof Services.wm.getMostRecentWindow === "function") {
+      const existing = Services.wm.getMostRecentWindow("zqs-studio-window");
+      if (existing && !isDeadWin(existing)) {
+        _studioWin = existing;
+        try {
+          existing.focus();
+          if (existing.QualitativeStudioUI && typeof existing.QualitativeStudioUI.applyLaunchRequest === "function") {
+            existing.QualitativeStudioUI.applyLaunchRequest(o);
+          }
+          return existing;
+        } catch (_) {
+          _studioWin = null;
+        }
+      }
+    }
     const hostWin = o.parentWin || (typeof Zotero !== "undefined" && Zotero.getMainWindow && Zotero.getMainWindow()) || null;
     if (!hostWin || typeof hostWin.openDialog !== "function") return null;
-    const url = (typeof rootURI === "string" ? rootURI : "chrome://qualitative-studio/") + "content/qualitative-window.xhtml";
     _studioWin = hostWin.openDialog(
-      url,
+      "chrome://qualitative-studio/content/qualitative-window.xhtml",
       "zqs-studio-window",
-      "chrome, resizable, scrollbars=yes, centerscreen, width=1180, height=780",
+      "chrome,dialog=no,resizable=yes,centerscreen,width=1180,height=780",
       o
     );
     return _studioWin;
@@ -1422,7 +1436,7 @@
             Zotero?.AporiaPipelineGuideZotero;
           if (pgz && typeof pgz.bindF4DoctorShortcut === "function" && win?.document) {
             pgz.bindF4DoctorShortcut(win, win.document, {
-              cssUri: (typeof rootURI === "string" ? rootURI : "chrome://qualitative-studio/") + "content/pipeline-guide-zotero.css",
+              cssUri: "chrome://qualitative-studio/content/pipeline-guide-zotero.css",
               stageId: "l15",
               sourcePluginId: "zotero-qualitative-studio@asstrole",
               sourcePluginName: "Qualitative Studio (Zotero)",
