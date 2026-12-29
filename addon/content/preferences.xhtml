@@ -1,0 +1,58 @@
+<vbox id="zqs-prefpane" onload="window.QualitativeStudioPrefs &amp;&amp; window.QualitativeStudioPrefs.init()"
+      xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+      xmlns:html="http://www.w3.org/1999/xhtml">
+
+  <html:div class="zqs-brand-row">
+    <html:img src="chrome://qualitative-studio/content/icons/logo-bento.svg" width="76" height="46" alt="" class="zqs-logo-graphic"/>
+    <html:h2>Qualitative Studio</html:h2>
+    <html:button id="zqs-pref-aa-btn" type="button" class="zqs-aa-btn" title="Aporia Atelier — Open Suite Menu or Command Center">
+      <html:img src="chrome://qualitative-studio/content/icons/aporia-atelier.svg" width="15" height="15" alt=""/>
+      <html:span>Aporia Atelier</html:span>
+    </html:button>
+    <html:button id="zqs-pref-aa-seal" type="button" class="zqs-aa-corner-seal" title="Aporia Atelier — Open Suite Menu or Command Center" onclick="var b=document.getElementById('zqs-pref-aa-btn');if(b)b.click();">
+      <html:img src="chrome://qualitative-studio/content/icons/aporia-atelier.svg" width="22" height="22" alt=""/>
+    </html:button>
+  </html:div>
+
+  <html:div class="zqs-suite-strip">
+    <html:div id="zqs-suite-pills" class="zqs-suite-pills"></html:div>
+    <html:div class="zqs-row">
+      <button id="zqs-pref-open-studio" label="Open Qualitative Studio"/>
+      <button id="zqs-pref-open-demo" label="Try Waveform &amp; Transcript Demo ($0.00)"/>
+    </html:div>
+    <html:div id="zqs-pref-status" class="zqs-status" hidden="true"></html:div>
+  </html:div>
+
+  <groupbox>
+    <label><html:h2>Corpus Harvesting &amp; CAQDAS Scope</html:h2></label>
+    <html:div class="zqs-privacy">
+      Qualitative Studio runs <html:strong>100% locally offline</html:strong>. Your IRB Pseudonym Shield ledger (<html:code>aporia-irb-shield-local-only.json</html:code>) stays strictly inside your local Zotero profile directory and is never synced to Zotero Cloud or external servers.
+    </html:div>
+    <html:div class="zqs-row">
+      <html:label><html:input id="zqs-pref-inc-anns" type="checkbox"/> Harvest PDF / EPUB annotations carrying <html:code>#parent/child</html:code> codes</html:label>
+    </html:div>
+    <html:div class="zqs-row">
+      <html:label><html:input id="zqs-pref-inc-tags" type="checkbox"/> Harvest hierarchical <html:code>#parent/child</html:code> tags from Zotero items</html:label>
+    </html:div>
+    <html:div class="zqs-row">
+      <label value="Default co-occurrence matrix scope:"/>
+      <html:select id="zqs-pref-cooc-scope">
+        <html:option value="segment">Segment / Line Level</html:option>
+        <html:option value="document">Document / Note Level</html:option>
+      </html:select>
+    </html:div>
+  </groupbox>
+
+  <groupbox>
+    <label><html:h2>Zotero Note Tags &amp; Menu Integration</html:h2></label>
+    <html:div class="zqs-row">
+      <label value="Analytical memo tag:"/>
+      <html:input id="zqs-pref-memo-tag" type="text" style="width: 14em;"/>
+      <label value="Transcript note tag:"/>
+      <html:input id="zqs-pref-transcript-tag" type="text" style="width: 14em;"/>
+    </html:div>
+    <html:div class="zqs-row">
+      <html:label><html:input id="zqs-pref-consolidate" type="checkbox"/> Consolidate context-menu items under <html:strong>Aporia Atelier Suite</html:strong> when Taxonomy Triage is active</html:label>
+    </html:div>
+  </groupbox>
+</vbox>

@@ -1,0 +1,18 @@
+#zqs-prefpane .zqs-brand-row { display: flex; align-items: center; gap: 10px; margin-block: 0 10px; }
+#zqs-prefpane .zqs-brand-row h2 { margin: 0; font-size: 1.25em; min-width: 0; }
+#zqs-prefpane .zqs-logo-graphic { width: 76px; height: 46px; flex: 0 0 auto; display: block; }
+#zqs-prefpane .zqs-aa-btn { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; flex: 0 0 auto; padding: 3px 9px 3px 6px; border-radius: 999px; border: 1px solid rgba(124, 58, 237, 0.42); background: rgba(124, 58, 237, 0.12); color: #a78bfa; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; cursor: pointer; line-height: 1; }
+#zqs-prefpane .zqs-aa-btn img { display: block; flex: 0 0 auto; }
+#zqs-prefpane .zqs-aa-corner-seal { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 999px; border: 1px solid rgba(124, 58, 237, 0.44); background: rgba(124, 58, 237, 0.13); cursor: pointer; flex: 0 0 auto; line-height: 0; }
+#zqs-prefpane .zqs-aa-corner-seal:hover { background: rgba(124, 58, 237, 0.24); border-color: rgba(167, 139, 250, 0.82); }
+#zqs-prefpane .zqs-aa-corner-seal img { display: block; }
+@media (prefers-color-scheme: light) { #zqs-prefpane .zqs-aa-btn { border-color: rgba(109, 40, 217, 0.32); background: rgba(124, 58, 237, 0.08); color: #5b21b6; } #zqs-prefpane .zqs-aa-corner-seal { border-color: rgba(109, 40, 217, 0.36); background: rgba(124, 58, 237, 0.09); } }
+#zqs-prefpane .zqs-suite-strip { display: flex; flex-direction: column; gap: 7px; margin-block: 4px 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(232, 121, 249, 0.36); border-left: 2.5px solid #e879f9; background: rgba(232, 121, 249, 0.07); }
+#zqs-prefpane .zqs-suite-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#zqs-prefpane .zqs-suite-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 5.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; font-weight: 700; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(148, 163, 184, 0.1); }
+#zqs-prefpane .zqs-suite-pill.is-active { border-color: rgba(52, 211, 153, 0.55); background: rgba(16, 185, 129, 0.14); }
+#zqs-prefpane .zqs-suite-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: rgba(148, 163, 184, 0.65); }
+#zqs-prefpane .zqs-suite-pill.is-active .zqs-suite-dot { background: #34d399; }
+#zqs-prefpane .zqs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 4px; }
+#zqs-prefpane .zqs-privacy { margin-block: 4px 8px; padding: 8px 10px; border-radius: 6px; background: rgba(232, 121, 249, 0.10); font-size: 0.92em; line-height: 1.42; }
+#zqs-prefpane .zqs-status { margin-top: 6px; padding: 6px 8px; border-radius: 5px; background: rgba(52, 211, 153, 0.14); font-size: 0.92em; }

@@ -1,0 +1,1492 @@
+/* Qualitative Studio for Zotero 7–11 — Host Adapter, Zotero Corpus Harvester & Suite Integration (MIT)
+ * Dual-mode: exports pure helpers via module.exports for Node tests, and initializes
+ * Zotero.QualitativeStudio when loaded by addon/bootstrap.js.
+ */
+/* global Zotero, Services, Components, PathUtils, IOUtils, rootURI, addonID, addonVersion, QdaCore, TranscriptCore, QdpxCore, AporiaIrbShieldCore, AporiaPipelineGuideCore, AporiaPipelineGuideZotero */
+(function (root) {
+  "use strict";
+
+  const PREF_PREFIX = "extensions.zotero.qualitative-studio.";
+  const PLUGIN_ID = "zotero-qualitative-studio";
+  const DEFAULT_VERSION = "1.0.0";
+  const MENU_CLASS = "zqs-injected-menu";
+  const IRB_LOCAL_FILENAME = "aporia-irb-shield-local-only.json";
+
+  const qdaCore = (function () {
+    if (typeof QdaCore !== "undefined" && QdaCore) return QdaCore;
+    if (typeof require === "function") {
+      try { return require("./qda-core.js"); } catch (_) {}
+    }
+    return null;
+  })();
+
+  const trCore = (function () {
+    if (typeof TranscriptCore !== "undefined" && TranscriptCore) return TranscriptCore;
+    if (typeof require === "function") {
+      try { return require("./transcript-core.js"); } catch (_) {}
+    }
+    return null;
+  })();
+
+  const qdpxCore = (function () {
+    if (typeof QdpxCore !== "undefined" && QdpxCore) return QdpxCore;
+    if (typeof require === "function") {
+      try { return require("./qdpx-core.js"); } catch (_) {}
+    }
+    return null;
+  })();
+
+  const irbCore = (function () {
+    if (typeof AporiaIrbShieldCore !== "undefined" && AporiaIrbShieldCore) return AporiaIrbShieldCore;
+    if (typeof require === "function") {
+      try { return require("./irb-shield-core.js"); } catch (_) {}
+    }
+    return null;
+  })();
+
+  // ── 1. Pure Host Helpers (unit-testable outside Zotero) ──────────────────
+
+  function decodeHtmlEntities(str) {
+    return String(str || "")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&amp;/gi, "&");
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function stripHtmlTags(str) {
+    return decodeHtmlEntities(
+      String(str || "")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(?:p|div|li|h[1-6]|blockquote|tr)>/gi, "\n")
+        .replace(/<li\b[^>]*>/gi, "- ")
+        .replace(/<[^>]+>/g, "")
+    )
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  /**
+   * Converts Zotero Child/Standalone Note HTML into clean Markdown lines preserving
+   * Note-Taker `<mark data-taxonomy="slot-N">` / `data-tnt-subcode`, `==highlight== #code/sub`,
+   * timestamped cues `- [00:00:04.100 - 00:00:07.800] **Speaker:** ...`, and inline `#parent/child` tags.
+   */
+  function zoteroNoteHtmlToCodedMarkdown(rawHtml, meta) {
+    const m = meta && typeof meta === "object" ? meta : {};
+    let s = String(rawHtml || "").replace(/\r\n?/g, "\n");
+    s = s.replace(/<!--\s*TNT_META_START\s*-->[\s\S]*?<!--\s*TNT_META_END\s*-->/gi, "");
+    // Preserve <mark> / <u> / <span> carrying data-taxonomy / hl-slot / data-tnt-subcode for QdaCore
+    s = s.replace(/<br\s*\/?>/gi, "\n");
+    s = s.replace(/<li\b[^>]*>/gi, "\n- ");
+    s = s.replace(/<\/(?:p|div|li|h[1-6]|blockquote|tr)>/gi, "\n");
+    s = s.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**");
+    s = s.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, "*$1*");
+
+    // Strip non-coding wrapper tags while keeping <mark ...>...</mark> and <u ...>...</u> intact
+    s = s.replace(/<\/?(?!mark\b|u\b|span\b)[a-zA-Z0-9:-]+(?:\s[^>]*)?>/g, "");
+    s = s.replace(/<span\b(?![^>]*(?:hl-slot-|data-taxonomy|data-tnt-subcode|tnt-subcode))[^>]*>([\s\S]*?)<\/span>/gi, "$1");
+    s = decodeHtmlEntities(s)
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
+    const headerLines = [];
+    if (m.isMemo || m.isTranscript || m.title || (Array.isArray(m.codes) && m.codes.length)) {
+      headerLines.push("---");
+      if (m.isMemo) headerLines.push("qs_type: analytical-memo");
+      else if (m.isTranscript) headerLines.push("qs_type: transcript");
+      if (m.title) {
+        headerLines.push(`title: "${String(m.title).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
+      }
+      if (m.citekey) headerLines.push(`citekey: "${String(m.citekey).replace(/"/g, "")}"`);
+      if (Array.isArray(m.codes) && m.codes.length) {
+        const cleanCodes = m.codes
+          .map((c) => (qdaCore ? qdaCore.normalizeCodePath(c) : String(c || "").replace(/^#+/, "")))
+          .filter(Boolean);
+        if (cleanCodes.length) {
+          headerLines.push("qs_codes:");
+          for (let i = 0; i < cleanCodes.length; i++) {
+            headerLines.push(`  - "${cleanCodes[i]}"`);
+          }
+        }
+      }
+      headerLines.push("---", "");
+    }
+    return headerLines.join("\n") + s + "\n";
+  }
+
+  function codedMarkdownToZoteroNoteHtml(markdown, fallbackTitle) {
+    const body = String(markdown || "")
+      .replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")
+      .trim();
+    const lines = body.split(/\r?\n/);
+    const htmlParts = ["<div data-schema-version=\"9\">"];
+    let addedTitle = false;
+    let inList = false;
+    const closeList = () => {
+      if (inList) {
+        htmlParts.push("</ul>");
+        inList = false;
+      }
+    };
+    const formatLine = (ln) => {
+      let esc = escapeHtml(ln);
+      esc = esc.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      esc = esc.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
+      return esc;
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i].trim();
+      if (!raw) {
+        closeList();
+        continue;
+      }
+      if (/^#\s+/.test(raw)) {
+        closeList();
+        addedTitle = true;
+        htmlParts.push(`<h1>${formatLine(raw.replace(/^#\s+/, ""))}</h1>`);
+      } else if (/^##\s+/.test(raw)) {
+        closeList();
+        htmlParts.push(`<h2>${formatLine(raw.replace(/^##\s+/, ""))}</h2>`);
+      } else if (/^###\s+/.test(raw)) {
+        closeList();
+        htmlParts.push(`<h3>${formatLine(raw.replace(/^###\s+/, ""))}</h3>`);
+      } else if (/^[-*]\s+/.test(raw)) {
+        if (!inList) {
+          htmlParts.push("<ul>");
+          inList = true;
+        }
+        htmlParts.push(`<li>${formatLine(raw.replace(/^[-*]\s+/, ""))}</li>`);
+      } else if (/^>\s*/.test(raw)) {
+        closeList();
+        htmlParts.push(`<blockquote><p>${formatLine(raw.replace(/^>\s*/, ""))}</p></blockquote>`);
+      } else {
+        closeList();
+        htmlParts.push(`<p>${formatLine(raw)}</p>`);
+      }
+    }
+    closeList();
+    if (!addedTitle && fallbackTitle) {
+      htmlParts.splice(1, 0, `<h1>${escapeHtml(fallbackTitle)}</h1>`);
+    }
+    htmlParts.push("</div>");
+    return htmlParts.join("\n");
+  }
+
+  /**
+   * Rewrites inline `#sourceCode` (and sub-codes when `cascade` is true) + `data-tnt-subcode`
+   * attributes inside Zotero Note HTML without corrupting HTML tags or hex color codes.
+   */
+  function applyCodeRefactorToZoteroNoteHtml(rawHtml, sourceCode, targetCode, opts) {
+    if (!qdaCore) return { changed: false, html: String(rawHtml || ""), count: 0 };
+    const o = opts && typeof opts === "object" ? opts : {};
+    const cascade = o.cascade !== false;
+    const normSrc = qdaCore.normalizeCodePath(sourceCode);
+    const normDst = qdaCore.normalizeCodePath(targetCode);
+    if (!normSrc || !normDst || normSrc.toLowerCase() === normDst.toLowerCase()) {
+      return { changed: false, html: String(rawHtml || ""), count: 0 };
+    }
+    const srcLower = normSrc.toLowerCase();
+    let count = 0;
+
+    const rewriteCodeToken = (rawCode) => {
+      const clean = qdaCore.normalizeCodePath(rawCode);
+      if (!clean) return null;
+      const low = clean.toLowerCase();
+      if (low === srcLower) {
+        count++;
+        return normDst;
+      }
+      if (cascade && low.startsWith(srcLower + "/")) {
+        count++;
+        return normDst + clean.slice(normSrc.length);
+      }
+      return null;
+    };
+
+    // Split HTML into tags vs. text nodes so tag attributes (other than data-tnt-subcode) & hex colors stay untouched
+    const parts = String(rawHtml || "").split(/(<[^>]+>)/g);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      if (part.startsWith("<") && part.endsWith(">")) {
+        parts[i] = part.replace(/(data-tnt-subcode\s*=\s*["'])([^"']+)(["'])/gi, (full, pre, val, post) => {
+          const next = rewriteCodeToken(val);
+          return next ? `${pre}${escapeHtml(next)}${post}` : full;
+        });
+      } else {
+        parts[i] = part.replace(/(^|[\s(>])#([A-Za-z\u00C0-\u024F][A-Za-z0-9\u00C0-\u024F_/-]*(?:::[A-Za-z0-9\u00C0-\u024F_/-]+)*)/g, (full, lead, tok) => {
+          if (/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(tok)) return full;
+          const next = rewriteCodeToken(tok);
+          return next ? `${lead}#${next}` : full;
+        });
+      }
+    }
+    const nextHtml = parts.join("");
+    return { changed: nextHtml !== String(rawHtml || ""), html: nextHtml, count };
+  }
+
+  function safeGetField(item, fieldName) {
+    if (!item) return "";
+    if (typeof item.getField === "function") {
+      try {
+        const v = item.getField(fieldName, false, true);
+        if (v !== undefined && v !== null) return String(v);
+      } catch (_) {
+        try {
+          const v2 = item.getField(fieldName);
+          if (v2 !== undefined && v2 !== null) return String(v2);
+        } catch (__) {
+          return "";
+        }
+      }
+    }
+    if (item[fieldName] !== undefined && item[fieldName] !== null) return String(item[fieldName]);
+    return "";
+  }
+
+  function extractCitekeyFromItem(item) {
+    if (!item) return "";
+    const direct = safeGetField(item, "citationKey");
+    if (direct) return direct.replace(/^@+/, "");
+    const extra = safeGetField(item, "extra");
+    const m = /^\s*(?:Citation Key|tex\.ids)\s*:\s*([^\s,;]+)/im.exec(extra);
+    if (m) return m[1].replace(/^@+/, "");
+    const creators = typeof item.getCreators === "function" ? (item.getCreators() || []) : (item.creators || []);
+    const first = creators[0];
+    const fam = String((first && (first.lastName || first.name)) || "item").replace(/[^A-Za-z0-9]+/g, "").toLowerCase() || "item";
+    const yrM = /\b(1[5-9]\d{2}|20\d{2})\b/.exec(safeGetField(item, "date"));
+    return `${fam}${yrM ? yrM[1] : ""}${String(item.key || "").slice(0, 4).toLowerCase()}`;
+  }
+
+  function readItemTagStrings(item) {
+    if (!item) return [];
+    if (typeof item.getTags === "function") {
+      try {
+        return (item.getTags() || [])
+          .map((t) => (typeof t === "string" ? t : t && t.tag ? String(t.tag) : ""))
+          .filter(Boolean);
+      } catch (_) {}
+    }
+    if (Array.isArray(item.tags)) {
+      return item.tags.map((t) => (typeof t === "string" ? t : t && t.tag ? String(t.tag) : "")).filter(Boolean);
+    }
+    return [];
+  }
+
+  function mapHexToSlotNum(hex) {
+    const h = String(hex || "").trim().toUpperCase();
+    const table = {
+      "#FFD400": 1,
+      "#FF6666": 3,
+      "#5FB236": 4,
+      "#2EA8E5": 5,
+      "#A28AE5": 6,
+      "#E56EEE": 7,
+      "#F19837": 2,
+      "#AAAAAA": 9,
+    };
+    return table[h] || 0;
+  }
+
+  // ── 2. Zotero Runtime State & Preferences ────────────────────────────────
+
+  let _studioWin = null;
+  let _prefPaneID = null;
+  let _usingMenuManager = false;
+  let _menusConsolidated = false;
+  let _unsubSuiteRegistry = null;
+  const _registeredMenuIds = [];
+  const _registeredMenus = [];
+  let _irbMemoryStore = { enabled: false, entries: [] };
+
+  function isDeadWin(w) {
+    if (!w) return true;
+    try {
+      if (Components && Components.utils && typeof Components.utils.isDeadWrapper === "function" && Components.utils.isDeadWrapper(w)) {
+        return true;
+      }
+      return Boolean(w.closed);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function getPref(key, fallback) {
+    try {
+      if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.get === "function") {
+        const v = Zotero.Prefs.get(PREF_PREFIX + key, true);
+        if (v !== undefined && v !== null) return v;
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  function setPref(key, val) {
+    try {
+      if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.set === "function") {
+        Zotero.Prefs.set(PREF_PREFIX + key, val, true);
+      }
+    } catch (_) {}
+  }
+
+  function getCodeDefinitions() {
+    try {
+      const parsed = JSON.parse(String(getPref("codeDefsJson", "{}") || "{}"));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveCodeDefinitions(defs) {
+    const clean = {};
+    if (defs && typeof defs === "object") {
+      for (const [k, v] of Object.entries(defs)) {
+        if (/^(?:__proto__|constructor|prototype)$/i.test(k)) continue;
+        const norm = qdaCore ? qdaCore.normalizeCodePath(k) : String(k || "").trim();
+        if (!norm) continue;
+        clean[norm] = {
+          color: (v && v.color) || (qdaCore ? qdaCore.deterministicColor(norm) : "#e879f9"),
+          description: String((v && v.description) || "").trim(),
+        };
+      }
+    }
+    setPref("codeDefsJson", JSON.stringify(clean));
+    return clean;
+  }
+
+  function registerCodeDefinition(codePath, meta) {
+    const norm = qdaCore ? qdaCore.normalizeCodePath(codePath) : String(codePath || "").trim().replace(/^#+/, "");
+    if (!norm) return { ok: false, error: "Enter a valid hierarchical code path (e.g. authenticity/origin)." };
+    const defs = getCodeDefinitions();
+    const m = meta && typeof meta === "object" ? meta : {};
+    defs[norm] = {
+      color: m.color || (defs[norm] && defs[norm].color) || (qdaCore ? qdaCore.deterministicColor(norm) : "#e879f9"),
+      description: m.description !== undefined ? String(m.description).trim() : String((defs[norm] && defs[norm].description) || ""),
+    };
+    saveCodeDefinitions(defs);
+    return { ok: true, codePath: norm, definition: defs[norm] };
+  }
+
+  function getAuditTrailEntries() {
+    try {
+      const arr = JSON.parse(String(getPref("auditTrailJson", "[]") || "[]"));
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function appendAuditTrailEntry(entrySpec) {
+    const list = getAuditTrailEntries();
+    const rec = qdaCore && typeof qdaCore.createAuditTrailEntry === "function"
+      ? qdaCore.createAuditTrailEntry(entrySpec)
+      : Object.assign({ timestamp: new Date().toISOString() }, entrySpec || {});
+    list.push(rec);
+    setPref("auditTrailJson", JSON.stringify(list.slice(-200)));
+    return rec;
+  }
+
+  // ── 3. Local-Only Air-Gapped IRB Pseudonym Shield (`Zotero.Profile.dir`) ─
+
+  function getLocalIrbFilePath() {
+    try {
+      if (typeof Zotero !== "undefined" && Zotero.Profile && Zotero.Profile.dir) {
+        if (typeof PathUtils !== "undefined" && typeof PathUtils.join === "function") {
+          return PathUtils.join(Zotero.Profile.dir, IRB_LOCAL_FILENAME);
+        }
+        return String(Zotero.Profile.dir).replace(/[\\/]+$/, "") + "/" + IRB_LOCAL_FILENAME;
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  async function loadIrbStore() {
+    const fp = getLocalIrbFilePath();
+    if (fp && typeof IOUtils !== "undefined" && typeof IOUtils.readUTF8 === "function") {
+      try {
+        const exists = typeof IOUtils.exists === "function" ? await IOUtils.exists(fp) : true;
+        if (exists) {
+          const raw = await IOUtils.readUTF8(fp);
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            _irbMemoryStore = {
+              enabled: Boolean(parsed.enabled),
+              entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+            };
+            return _irbMemoryStore;
+          }
+        }
+      } catch (_) {}
+    }
+    return _irbMemoryStore;
+  }
+
+  async function saveIrbStore(nextStore) {
+    const s = nextStore && typeof nextStore === "object" ? nextStore : {};
+    _irbMemoryStore = {
+      enabled: Boolean(s.enabled),
+      entries: Array.isArray(s.entries)
+        ? s.entries
+            .map((e) => ({
+              real: String((e && (e.real || e.find)) || "").trim(),
+              pseudonym: String((e && (e.pseudonym || e.replace)) || "").trim(),
+              category: String((e && e.category) || "person").trim(),
+            }))
+            .filter((e) => e.real && e.pseudonym)
+        : [],
+    };
+    const fp = getLocalIrbFilePath();
+    if (fp && typeof IOUtils !== "undefined" && typeof IOUtils.writeUTF8 === "function") {
+      try {
+        await IOUtils.writeUTF8(fp, JSON.stringify(_irbMemoryStore, null, 2));
+      } catch (_) {}
+    }
+    return _irbMemoryStore;
+  }
+
+  function scrubIrbTextSync(text) {
+    const raw = String(text ?? "");
+    if (!raw) return raw;
+    if (!_irbMemoryStore.enabled && (!_irbMemoryStore.entries || !_irbMemoryStore.entries.length)) {
+      return raw;
+    }
+    if (!irbCore || typeof irbCore.scrubTextWithShield !== "function") {
+      throw new Error("IRB Pseudonym Shield is armed but irb-shield-core.js is unavailable (fail-closed).");
+    }
+    const res = irbCore.scrubTextWithShield(raw, _irbMemoryStore);
+    return typeof res === "string" ? res : String((res && res.text) ?? raw);
+  }
+
+  // ── 4. Zotero Library Corpus Harvester (Notes, PDF Annotations, Transcripts & Literature) ──
+
+  async function collectScopeItems(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (typeof Zotero === "undefined" || !Zotero.Items) return [];
+    const zp = typeof Zotero.getActiveZoteroPane === "function" ? Zotero.getActiveZoteroPane() : null;
+    if (o.scopeMode === "selection" && zp && typeof zp.getSelectedItems === "function") {
+      const sel = zp.getSelectedItems() || [];
+      if (sel.length) return sel;
+    }
+    if (o.collectionID && Zotero.Collections && typeof Zotero.Collections.get === "function") {
+      const col = Zotero.Collections.get(o.collectionID);
+      if (col && typeof col.getChildItems === "function") {
+        return col.getChildItems(false) || [];
+      }
+    }
+    if (o.scopeMode === "collection" && zp && typeof zp.getSelectedCollection === "function") {
+      const col = zp.getSelectedCollection();
+      if (col && typeof col.getChildItems === "function") {
+        return col.getChildItems(false) || [];
+      }
+    }
+    const libID = (zp && typeof zp.getSelectedLibraryID === "function" && zp.getSelectedLibraryID()) || Zotero.Libraries.userLibraryID || 1;
+    if (typeof Zotero.Items.getAll === "function") {
+      try {
+        return (await Zotero.Items.getAll(libID, false, false)) || [];
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  /**
+   * Pure builder that indexes an array of normalized or live Zotero items into a complete
+   * Qualitative Studio index (segments, codeTree, flatCodes, memos, transcripts, mediaFiles, literatureRecords).
+   */
+  function buildQualitativeIndexFromItems(rawItems, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const defs = o.codeDefs || getCodeDefinitions();
+    const includeAnns = o.includePdfAnnotations !== false;
+    const includeTags = o.includeItemTags !== false;
+    const memoTagLow = String(o.memoTag || "#qualitative-memo").toLowerCase();
+    const trTagLow = String(o.transcriptTag || "#qualitative-transcript").toLowerCase();
+
+    const segments = [];
+    const memos = [];
+    const transcripts = [];
+    const mediaFiles = [];
+    const literatureRecords = [];
+    const docContents = new Map();
+
+    const itemsList = Array.isArray(rawItems) ? rawItems : [];
+    const seenNoteIds = new Set();
+
+    const processNoteObject = (noteItem, parentTitle, parentCitekey) => {
+      if (!noteItem || noteItem.deleted) return;
+      const nid = noteItem.id || noteItem.key || Math.random();
+      if (seenNoteIds.has(nid)) return;
+      seenNoteIds.add(nid);
+      const html = typeof noteItem.getNote === "function" ? noteItem.getNote() : String(noteItem.note || noteItem.html || "");
+      if (!html) return;
+      const tags = readItemTagStrings(noteItem);
+      const tagsLow = tags.map((t) => t.toLowerCase());
+      const noteTitle = (typeof noteItem.getNoteTitle === "function" && noteItem.getNoteTitle()) || parentTitle || `Zotero Note ${noteItem.key || ""}`;
+      const docPath = `zotero://select/library/items/${noteItem.key || nid}`;
+      const isMemo = tagsLow.includes(memoTagLow) || tagsLow.includes("#analytical-memo") || /qs_type:\s*analytical-memo|\[!memo\]/i.test(html);
+      const isTranscript = tagsLow.includes(trTagLow) || /\[\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*-\s*\d{2}:\d{2}/.test(html);
+      const tagCodes = tags
+        .filter((t) => t.startsWith("#") && t.includes("/") && !tagsLow.includes(t.toLowerCase() === memoTagLow))
+        .map((t) => t.replace(/^#+/, ""));
+
+      const md = zoteroNoteHtmlToCodedMarkdown(html, {
+        isMemo,
+        isTranscript,
+        title: noteTitle,
+        citekey: parentCitekey,
+        codes: tagCodes,
+      });
+      docContents.set(docPath, md);
+
+      if (qdaCore) {
+        const extracted = qdaCore.extractCodedSegmentsFromMarkdown(md, docPath, { docTitle: noteTitle });
+        for (let i = 0; i < extracted.length; i++) {
+          segments.push(Object.assign({}, extracted[i], { itemID: noteItem.id || null, itemKey: noteItem.key || "" }));
+        }
+        if (isMemo && typeof qdaCore.parseAnalyticalMemo === "function") {
+          const parsedMemo = qdaCore.parseAnalyticalMemo(md, docPath);
+          if (parsedMemo) {
+            memos.push(Object.assign({}, parsedMemo, {
+              title: parsedMemo.title || noteTitle,
+              docPath,
+              itemID: noteItem.id || null,
+              itemKey: noteItem.key || "",
+            }));
+          }
+        }
+      }
+      if (isTranscript && trCore) {
+        const cues = trCore.parseMarkdownTranscriptCues(md);
+        transcripts.push({
+          id: String(noteItem.key || nid),
+          itemID: noteItem.id || null,
+          title: noteTitle,
+          docPath,
+          markdown: md,
+          cues,
+        });
+      }
+    };
+
+    for (let idx = 0; idx < itemsList.length; idx++) {
+      const it = itemsList[idx];
+      if (!it || it.deleted) continue;
+      const isNote = (typeof it.isNote === "function" && it.isNote()) || it.itemType === "note";
+      const isAtt = (typeof it.isAttachment === "function" && it.isAttachment()) || it.itemType === "attachment";
+      if (isNote) {
+        processNoteObject(it, "", "");
+        continue;
+      }
+      if (isAtt) continue;
+
+      const title = safeGetField(it, "title") || `Item ${it.key || idx + 1}`;
+      const citekey = extractCitekeyFromItem(it);
+      const yearM = /\b(1[5-9]\d{2}|20\d{2})\b/.exec(safeGetField(it, "date"));
+      const year = yearM ? yearM[1] : "";
+      const abstractText = safeGetField(it, "abstractNote") || safeGetField(it, "abstract");
+      const docPath = `zotero://select/library/items/${it.key || idx}`;
+      const tags = readItemTagStrings(it);
+
+      const litExcerpts = [];
+      if (abstractText) {
+        litExcerpts.push({ text: abstractText.slice(0, 600), slot: 0, page: "" });
+      }
+      const litRec = {
+        citekey,
+        title,
+        year,
+        docPath: `zotero://literature/${it.key || idx}`,
+        tags: tags.map((t) => String(t).replace(/^#+/, "")),
+        excerpts: litExcerpts,
+        fullTextLower: `${title} ${abstractText} ${tags.join(" ")}`.toLowerCase(),
+      };
+
+      if (includeTags && qdaCore) {
+        const hierTags = tags
+          .filter((t) => /^#[A-Za-z].*\//.test(t))
+          .map((t) => qdaCore.normalizeCodePath(t))
+          .filter(Boolean);
+        if (hierTags.length) {
+          segments.push({
+            id: `tag-${it.key || idx}`,
+            docPath,
+            docTitle: title,
+            lineNumber: 1,
+            text: abstractText ? abstractText.slice(0, 240) : title,
+            codes: hierTags,
+            sourceKind: "item-tag",
+            itemID: it.id || null,
+            itemKey: it.key || "",
+          });
+        }
+      }
+
+      // Child notes
+      if (typeof it.getNotes === "function" && typeof Zotero !== "undefined" && Zotero.Items) {
+        try {
+          const noteIds = it.getNotes() || [];
+          for (let n = 0; n < noteIds.length; n++) {
+            const nObj = typeof noteIds[n] === "object" ? noteIds[n] : Zotero.Items.get(noteIds[n]);
+            processNoteObject(nObj, title, citekey);
+          }
+        } catch (_) {}
+      } else if (Array.isArray(it.childNotes)) {
+        for (let n = 0; n < it.childNotes.length; n++) {
+          processNoteObject(it.childNotes[n], title, citekey);
+        }
+      }
+
+      // Attachments (PDF annotations + media/transcript files)
+      const attList = [];
+      if (typeof it.getAttachments === "function" && typeof Zotero !== "undefined" && Zotero.Items) {
+        try {
+          const attIds = it.getAttachments() || [];
+          for (let a = 0; a < attIds.length; a++) {
+            const att = typeof attIds[a] === "object" ? attIds[a] : Zotero.Items.get(attIds[a]);
+            if (att && !att.deleted) attList.push(att);
+          }
+        } catch (_) {}
+      } else if (Array.isArray(it.attachments)) {
+        for (let a = 0; a < it.attachments.length; a++) {
+          if (it.attachments[a] && !it.attachments[a].deleted) attList.push(it.attachments[a]);
+        }
+      }
+
+      for (let a = 0; a < attList.length; a++) {
+        const att = attList[a];
+        const ct = String(att.attachmentContentType || safeGetField(att, "contentType") || "").toLowerCase();
+        const filePath = typeof att.getFilePath === "function" ? (att.getFilePath() || "") : String(att.filePath || "");
+        if (/^(?:audio|video)\//.test(ct) || /\.(?:mp3|wav|m4a|ogg|flac|mp4|webm)$/i.test(filePath)) {
+          mediaFiles.push({
+            id: String(att.key || att.id || a),
+            title: safeGetField(att, "title") || title,
+            filePath,
+            fileUrl: filePath ? (filePath.startsWith("file://") ? filePath : "file://" + filePath) : "",
+            contentType: ct,
+          });
+        }
+
+        if (includeAnns && typeof att.getAnnotations === "function") {
+          try {
+            const anns = att.getAnnotations() || [];
+            for (let k = 0; k < anns.length; k++) {
+              const ann = anns[k];
+              if (!ann || ann.deleted) continue;
+              const annText = String(ann.annotationText || "").trim();
+              const annComment = String(ann.annotationComment || "").trim();
+              const pageLabel = String(ann.annotationPageLabel || "1");
+              const slotNum = mapHexToSlotNum(ann.annotationColor);
+              const pdfUri = `zotero://open-pdf/library/items/${att.key || "PDF"}?page=${encodeURIComponent(pageLabel)}&annotation=${encodeURIComponent(ann.key || "")}`;
+
+              if (annText) {
+                litRec.excerpts.push({
+                  text: annText,
+                  slot: slotNum || 0,
+                  page: pageLabel,
+                  pdfUri,
+                });
+                litRec.fullTextLower += " " + annText.toLowerCase();
+              }
+
+              const annTags = readItemTagStrings(ann);
+              const commentCodes = [];
+              const tagRe = /(?:^|[\s(])#([A-Za-z\u00C0-\u024F][A-Za-z0-9\u00C0-\u024F_/-]*(?:::[A-Za-z0-9\u00C0-\u024F_/-]+)*)/g;
+              let tm;
+              while ((tm = tagRe.exec(annComment)) !== null) {
+                if (!/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(tm[1])) commentCodes.push(tm[1]);
+              }
+              for (let at = 0; at < annTags.length; at++) {
+                const rt = annTags[at];
+                if (rt.startsWith("#") || rt.includes("/") || rt.includes("::")) {
+                  commentCodes.push(rt.replace(/^#+/, ""));
+                }
+              }
+              const normCodes = commentCodes
+                .map((c) => (qdaCore ? qdaCore.normalizeCodePath(c) : c))
+                .filter(Boolean);
+              if (normCodes.length && (annText || annComment)) {
+                segments.push({
+                  id: `ann-${ann.key || k}`,
+                  docPath,
+                  pdfUri,
+                  docTitle: `${title} (p. ${pageLabel})`,
+                  lineNumber: Number(pageLabel) || 1,
+                  text: annText || annComment,
+                  codes: Array.from(new Set(normCodes)),
+                  slotNum: slotNum || undefined,
+                  sourceKind: "pdf-annotation",
+                  itemID: it.id || null,
+                  itemKey: it.key || "",
+                });
+              }
+            }
+          } catch (_) {}
+        }
+      }
+      if (litRec.excerpts.length > 0) {
+        literatureRecords.push(litRec);
+      }
+    }
+
+    const codeTree = qdaCore ? qdaCore.buildCodebookTree(segments, defs) : [];
+    const flatCodes = qdaCore ? qdaCore.flattenCodebookTree(codeTree) : [];
+    return {
+      segments,
+      codeTree,
+      flatCodes,
+      memos,
+      transcripts,
+      mediaFiles,
+      literatureRecords,
+      docContents,
+      codeDefs: defs,
+    };
+  }
+
+  async function harvestLibraryIndex(opts) {
+    await loadIrbStore();
+    const items = await collectScopeItems(opts);
+    return buildQualitativeIndexFromItems(items, {
+      codeDefs: getCodeDefinitions(),
+      includePdfAnnotations: Boolean(getPref("includePdfAnnotations", true)),
+      includeItemTags: Boolean(getPref("includeItemTags", true)),
+      memoTag: String(getPref("memoTag", "#qualitative-memo")),
+      transcriptTag: String(getPref("transcriptTag", "#qualitative-transcript")),
+    });
+  }
+
+  // ── 5. Write-Back Actions (Notes, Refactoring, Memos, Transcripts, Loom Bridge) ──
+
+  async function createZoteroNoteWithTags(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (typeof Zotero === "undefined" || typeof Zotero.Item !== "function") {
+      return { ok: false, error: "Zotero runtime is unavailable." };
+    }
+    const note = new Zotero.Item("note");
+    if (o.libraryID) note.libraryID = o.libraryID;
+    if (o.parentItemID) note.parentID = o.parentItemID;
+    const html = o.html || codedMarkdownToZoteroNoteHtml(o.markdown || "", o.title || "Qualitative Studio Note");
+    note.setNote(html);
+    const tags = Array.isArray(o.tags) ? o.tags : [];
+    for (let i = 0; i < tags.length; i++) {
+      if (tags[i]) note.addTag(String(tags[i]));
+    }
+    await note.saveTx();
+    if (!o.parentItemID && o.collectionID && typeof note.addToCollection === "function") {
+      try {
+        note.addToCollection(o.collectionID);
+        await note.saveTx();
+      } catch (_) {}
+    }
+    return { ok: true, id: note.id, key: note.key, html };
+  }
+
+  async function createAnalyticalMemoNote(spec) {
+    const s = spec && typeof spec === "object" ? spec : {};
+    const title = String(s.title || "Analytical Memo").trim();
+    const codes = Array.isArray(s.codes)
+      ? s.codes.map((c) => (qdaCore ? qdaCore.normalizeCodePath(c) : c)).filter(Boolean)
+      : [];
+    const md = qdaCore && typeof qdaCore.buildAnalyticalMemoMarkdown === "function"
+      ? qdaCore.buildAnalyticalMemoMarkdown({ title, codes, body: String(s.body || "").trim() })
+      : `---\nqs_type: analytical-memo\ntitle: "${title}"\n---\n\n# ${title}\n\n${String(s.body || "").trim()}\n`;
+    const memoTag = String(getPref("memoTag", "#qualitative-memo") || "#qualitative-memo");
+    const tags = [memoTag, ...codes.map((c) => "#" + c)];
+    return createZoteroNoteWithTags({
+      title,
+      markdown: md,
+      tags,
+      parentItemID: s.parentItemID || null,
+      collectionID: s.collectionID || null,
+    });
+  }
+
+  async function importTranscriptAsZoteroNote(spec) {
+    const s = spec && typeof spec === "object" ? spec : {};
+    if (!trCore) return { ok: false, error: "TranscriptCore is unavailable." };
+    const rawText = String(s.content || "");
+    const fileName = String(s.fileName || "Interview_Transcript.vtt");
+    const cues = trCore.parseTranscriptAuto(rawText, fileName);
+    const title = s.title || fileName.replace(/\.[A-Za-z0-9]+$/, "");
+    const md = trCore.transcriptCuesToMarkdown(cues, { title, mediaPath: s.mediaPath || "" });
+    const trTag = String(getPref("transcriptTag", "#qualitative-transcript") || "#qualitative-transcript");
+    const res = await createZoteroNoteWithTags({
+      title,
+      markdown: md,
+      tags: [trTag],
+      parentItemID: s.parentItemID || null,
+      collectionID: s.collectionID || null,
+    });
+    return Object.assign({}, res, { cueCount: cues.length, markdown: md, title });
+  }
+
+  async function appendCodeToZoteroTranscriptNote(noteItemID, lineIndex, codePath) {
+    if (!trCore || !qdaCore || typeof Zotero === "undefined" || !Zotero.Items) {
+      return { ok: false, error: "Zotero runtime unavailable." };
+    }
+    const norm = qdaCore.normalizeCodePath(codePath);
+    if (!norm) return { ok: false, error: "Invalid code path." };
+    const noteItem = typeof Zotero.Items.getAsync === "function"
+      ? await Zotero.Items.getAsync(noteItemID)
+      : Zotero.Items.get(noteItemID);
+    if (!noteItem || typeof noteItem.getNote !== "function") {
+      return { ok: false, error: "Transcript note not found in Zotero." };
+    }
+    const md = zoteroNoteHtmlToCodedMarkdown(noteItem.getNote(), { isTranscript: true });
+    const updatedMd = trCore.appendCodeToTranscriptLine(md, lineIndex, norm);
+    const nextHtml = codedMarkdownToZoteroNoteHtml(updatedMd);
+    noteItem.setNote(nextHtml);
+    noteItem.addTag("#" + norm);
+    await noteItem.saveTx();
+    registerCodeDefinition(norm, {});
+    return { ok: true, markdown: updatedMd };
+  }
+
+  async function executeCodeRenameOrMergeInZotero(sourceCode, targetCode, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const cascade = o.cascade !== false;
+    if (!qdaCore) return { ok: false, error: "QdaCore unavailable." };
+    const normSrc = qdaCore.normalizeCodePath(sourceCode);
+    const normDst = qdaCore.normalizeCodePath(targetCode);
+    if (!normSrc || !normDst || normSrc.toLowerCase() === normDst.toLowerCase()) {
+      return { ok: false, error: "Provide a distinct valid target code path." };
+    }
+
+    const items = await collectScopeItems(o);
+    let updatedNotes = 0;
+    let updatedTags = 0;
+    let totalReplacements = 0;
+
+    const processItemTags = async (it) => {
+      if (!it || typeof it.getTags !== "function" || typeof it.addTag !== "function") return;
+      const tags = readItemTagStrings(it);
+      let changed = false;
+      for (let i = 0; i < tags.length; i++) {
+        const raw = tags[i];
+        if (!raw.startsWith("#")) continue;
+        const clean = qdaCore.normalizeCodePath(raw);
+        if (!clean) continue;
+        const low = clean.toLowerCase();
+        let next = "";
+        if (low === normSrc.toLowerCase()) next = "#" + normDst;
+        else if (cascade && low.startsWith(normSrc.toLowerCase() + "/")) next = "#" + normDst + clean.slice(normSrc.length);
+        if (next && next !== raw) {
+          if (typeof it.removeTag === "function") it.removeTag(raw);
+          it.addTag(next);
+          changed = true;
+          updatedTags++;
+        }
+      }
+      if (changed && typeof it.saveTx === "function") await it.saveTx();
+    };
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it || it.deleted) continue;
+      const isNote = (typeof it.isNote === "function" && it.isNote()) || it.itemType === "note";
+      if (isNote && typeof it.getNote === "function") {
+        const rw = applyCodeRefactorToZoteroNoteHtml(it.getNote(), normSrc, normDst, { cascade });
+        if (rw.changed) {
+          it.setNote(rw.html);
+          await it.saveTx();
+          updatedNotes++;
+          totalReplacements += rw.count;
+        }
+      } else if (typeof it.getNotes === "function" && Zotero.Items) {
+        const nIds = it.getNotes() || [];
+        for (let n = 0; n < nIds.length; n++) {
+          const nObj = Zotero.Items.get(nIds[n]);
+          if (nObj && !nObj.deleted && typeof nObj.getNote === "function") {
+            const rw = applyCodeRefactorToZoteroNoteHtml(nObj.getNote(), normSrc, normDst, { cascade });
+            if (rw.changed) {
+              nObj.setNote(rw.html);
+              await nObj.saveTx();
+              updatedNotes++;
+              totalReplacements += rw.count;
+            }
+          }
+        }
+      }
+      await processItemTags(it);
+    }
+
+    // Update code definitions map
+    const defs = getCodeDefinitions();
+    const nextDefs = {};
+    for (const [k, v] of Object.entries(defs)) {
+      const low = k.toLowerCase();
+      if (low === normSrc.toLowerCase()) nextDefs[normDst] = v;
+      else if (cascade && low.startsWith(normSrc.toLowerCase() + "/")) nextDefs[normDst + k.slice(normSrc.length)] = v;
+      else nextDefs[k] = v;
+    }
+    if (!nextDefs[normDst]) {
+      nextDefs[normDst] = { color: qdaCore.deterministicColor(normDst), description: "" };
+    }
+    saveCodeDefinitions(nextDefs);
+
+    const auditEntry = appendAuditTrailEntry({
+      action: defs[normDst] ? "merge" : "rename",
+      fromCodes: [normSrc],
+      toCodes: [normDst],
+      affectedSegments: totalReplacements + updatedTags,
+      rationale: String(o.rationale || `Refactored #${normSrc} -> #${normDst} across Zotero notes and tags.`),
+    });
+
+    return { ok: true, updatedNotes, updatedTags, totalReplacements, auditEntry };
+  }
+
+  async function sendTriangulationToEvidenceLoom(payload, parentWin) {
+    const p = payload && typeof payload === "object" ? payload : {};
+    const scrubbedMd = scrubIrbTextSync(p.markdown || "");
+    const blockPayload = {
+      id: `tri-${Date.now()}`,
+      title: String(p.title || `Triangulated Synthesis — #${p.codePath || "theme"}`),
+      codePath: String(p.codePath || "theme"),
+      markdown: scrubbedMd,
+      citekeys: Array.isArray(p.citekeys) ? p.citekeys : [],
+      empiricalCount: Number(p.empiricalCount || 0),
+      literatureCount: Number(p.literatureCount || 0),
+    };
+    if (typeof Zotero !== "undefined" && Zotero.EvidenceLoom && typeof Zotero.EvidenceLoom.ingestTriangulatedBlock === "function") {
+      const res = await Zotero.EvidenceLoom.ingestTriangulatedBlock(blockPayload, { openWindow: true, parentWin });
+      return Object.assign({ routedTo: "zotero-evidence-loom" }, res);
+    }
+    // Standalone fallback: save as tagged Zotero note (#evidence-loom-staging)
+    const noteRes = await createZoteroNoteWithTags({
+      title: blockPayload.title,
+      markdown: scrubbedMd,
+      tags: ["#qualitative-triangulation", "#evidence-loom-staging"],
+    });
+    return Object.assign({ routedTo: "zotero-note-fallback" }, noteRes);
+  }
+
+  async function stageInShareKit(assets, parentWin) {
+    const list = Array.isArray(assets) ? assets : [];
+    const scrubbed = list.map((a) => Object.assign({}, a, {
+      content: typeof a.content === "string" ? scrubIrbTextSync(a.content) : a.content,
+    }));
+    if (typeof Zotero !== "undefined" && Zotero.TaxonomyTriage && Zotero.TaxonomyTriage.api && typeof Zotero.TaxonomyTriage.api.stageAssetsInShareKit === "function") {
+      await Zotero.TaxonomyTriage.api.stageAssetsInShareKit(scrubbed, {
+        parentWin: parentWin || (Zotero.getMainWindow && Zotero.getMainWindow()),
+        openShareTab: true,
+      });
+      return { ok: true, staged: scrubbed.length };
+    }
+    return { ok: false, error: "Install or enable Taxonomy Triage (Command Center) in Zotero to stage Colleague Share Kits." };
+  }
+
+  function getQualitativeCodebookPayload(index) {
+    const idx = index && typeof index === "object" ? index : { codeTree: [] };
+    if (!qdpxCore) return { xml: "", codeCount: 0 };
+    const xml = scrubIrbTextSync(qdpxCore.exportQdcCodebookXml(idx.codeTree || [], { origin: "Aporia Atelier Qualitative Studio (Zotero)" }));
+    return {
+      fileName: `Qualitative_Codebook_${new Date().toISOString().slice(0, 10)}.qdc`,
+      xml,
+      codeCount: Array.isArray(idx.flatCodes) ? idx.flatCodes.length : 0,
+    };
+  }
+
+  async function getChronicleLevelReport() {
+    try {
+      const idx = await harvestLibraryIndex({});
+      const metrics = qdaCore && typeof qdaCore.computeQualitativeChronicleMetrics === "function"
+        ? qdaCore.computeQualitativeChronicleMetrics(idx, { codeDefs: idx.codeDefs }, _irbMemoryStore)
+        : {
+            hasRun: idx.segments.length > 0,
+            irbArmed: _irbMemoryStore.enabled,
+            metrics: {
+              codebookEntries: idx.flatCodes.length,
+              codedSegments: idx.segments.length,
+              analyticalMemos: idx.memos.length,
+              irbShieldRules: (_irbMemoryStore.entries || []).length,
+            },
+          };
+      return {
+        level: "L1.5",
+        pluginId: PLUGIN_ID,
+        pluginName: "Qualitative Studio (Zotero)",
+        hasActivity: Boolean(metrics.hasRun),
+        summary: `${metrics.metrics.codebookEntries} codes · ${metrics.metrics.codedSegments} coded segments · ${metrics.metrics.analyticalMemos} memos${metrics.irbArmed ? " · IRB Shield Armed" : ""}`,
+        metrics: metrics.metrics,
+        slotDistribution: metrics.slotDistribution || {},
+      };
+    } catch (_) {
+      return { level: "L1.5", pluginId: PLUGIN_ID, hasActivity: false, metrics: {} };
+    }
+  }
+
+  // ── 6. Window, Preferences, Menus & ResearcherSuiteRegistry ──────────────
+
+  function getSuiteCompanions() {
+    const z = typeof Zotero !== "undefined" ? Zotero : {};
+    return [
+      { layer: "L0", name: "Library Sentinel", active: Boolean(z.LibrarySentinel) },
+      { layer: "L1", name: "Taxonomy Note-Taker", active: Boolean(z.TaxonomyNotetaker) },
+      { layer: "L1.5", name: "Qualitative Studio", active: true },
+      { layer: "L2", name: "Taxonomy Triage", active: Boolean(z.TaxonomyTriage) },
+      { layer: "L3", name: "Taxonomy Constellation", active: Boolean(z.TaxonomyConstellation) },
+      { layer: "L3.5", name: "Evidence Loom", active: Boolean(z.EvidenceLoom) },
+      { layer: "L4", name: "Citation Provenance", active: Boolean(z.CitationProvenance) },
+      { layer: "L5", name: "Atelier Organon", active: Boolean(z.AtelierOrganon) },
+    ];
+  }
+
+  function openWindow(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (_studioWin && !isDeadWin(_studioWin)) {
+      try {
+        _studioWin.focus();
+        if (_studioWin.QualitativeStudioUI && typeof _studioWin.QualitativeStudioUI.applyLaunchRequest === "function") {
+          _studioWin.QualitativeStudioUI.applyLaunchRequest(o);
+        }
+        return _studioWin;
+      } catch (_) {
+        _studioWin = null;
+      }
+    }
+    const hostWin = o.parentWin || (typeof Zotero !== "undefined" && Zotero.getMainWindow && Zotero.getMainWindow()) || null;
+    if (!hostWin || typeof hostWin.openDialog !== "function") return null;
+    const url = (typeof rootURI === "string" ? rootURI : "chrome://qualitative-studio/") + "content/qualitative-window.xhtml";
+    _studioWin = hostWin.openDialog(
+      url,
+      "zqs-studio-window",
+      "chrome, resizable, scrollbars=yes, centerscreen, width=1180, height=780",
+      o
+    );
+    return _studioWin;
+  }
+
+  function openCommandCenterOrStudio(win) {
+    if (typeof Zotero !== "undefined" && Zotero.TaxonomyTriage && Zotero.TaxonomyTriage.api && typeof Zotero.TaxonomyTriage.api.openCommandCenterWindow === "function") {
+      Zotero.TaxonomyTriage.api.openCommandCenterWindow({ parentWin: win || Zotero.getMainWindow?.(), tab: "cockpit" });
+      return;
+    }
+    openWindow({ parentWin: win });
+  }
+
+  function openPreferencesPane() {
+    try {
+      if (typeof Zotero !== "undefined" && Zotero.Utilities && Zotero.Utilities.Internal && typeof Zotero.Utilities.Internal.openPreferences === "function") {
+        Zotero.Utilities.Internal.openPreferences(_prefPaneID || (addonID || "zotero-qualitative-studio@asstrole"));
+      }
+    } catch (_) {}
+  }
+
+  function openZoteroUri(uri) {
+    const s = String(uri || "").trim();
+    if (!s || typeof Zotero === "undefined") return false;
+    try {
+      if (s.startsWith("zotero://select/")) {
+        const m = /items\/([A-Z0-9]{8})/i.exec(s);
+        const zp = Zotero.getActiveZoteroPane && Zotero.getActiveZoteroPane();
+        if (m && zp && Zotero.Items && typeof Zotero.Items.getIDFromLibraryAndKey === "function") {
+          const libID = (zp.getSelectedLibraryID && zp.getSelectedLibraryID()) || Zotero.Libraries.userLibraryID || 1;
+          const id = Zotero.Items.getIDFromLibraryAndKey(libID, m[1].toUpperCase());
+          if (id && typeof zp.selectItem === "function") {
+            zp.selectItem(id);
+            const mainWin = Zotero.getMainWindow && Zotero.getMainWindow();
+            if (mainWin && typeof mainWin.focus === "function") mainWin.focus();
+            return true;
+          }
+        }
+      }
+      if (s.startsWith("zotero://open-pdf/") && Zotero.Reader && typeof Zotero.Reader.open === "function") {
+        const m = /items\/([A-Z0-9]{8})/i.exec(s);
+        const pm = /[?&]page=([^&]+)/i.exec(s);
+        const am = /[?&]annotation=([^&]+)/i.exec(s);
+        if (m && Zotero.Items && typeof Zotero.Items.getIDFromLibraryAndKey === "function") {
+          const id = Zotero.Items.getIDFromLibraryAndKey(Zotero.Libraries.userLibraryID || 1, m[1].toUpperCase());
+          if (id) {
+            Zotero.Reader.open(id, pm ? { pageIndex: Math.max(0, (parseInt(pm[1], 10) || 1) - 1) } : undefined, {
+              annotationKey: am ? decodeURIComponent(am[1]) : undefined,
+            });
+            return true;
+          }
+        }
+      }
+      if (typeof Zotero.launchURL === "function") {
+        Zotero.launchURL(s);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function isMenuConsolidated() {
+    return Boolean(
+      getPref("consolidateMenus", true) &&
+      typeof Zotero !== "undefined" &&
+      Zotero.TaxonomyTriage
+    );
+  }
+
+  function unregisterMenusViaManager() {
+    if (typeof Zotero !== "undefined" && Zotero.MenuManager && typeof Zotero.MenuManager.unregisterMenu === "function") {
+      while (_registeredMenuIds.length) {
+        const id = _registeredMenuIds.pop();
+        try { Zotero.MenuManager.unregisterMenu(id); } catch (_) {}
+      }
+    }
+    _usingMenuManager = false;
+  }
+
+  function registerMenusViaManager() {
+    if (typeof Zotero === "undefined" || !Zotero.MenuManager || typeof Zotero.MenuManager.registerMenu !== "function") {
+      return false;
+    }
+    unregisterMenusViaManager();
+    const pid = typeof addonID !== "undefined" ? addonID : "zotero-qualitative-studio@asstrole";
+    const iconUrl = (typeof rootURI === "string" ? rootURI : "chrome://qualitative-studio/") + "content/icons/icon.svg";
+    try {
+      const m1 = Zotero.MenuManager.registerMenu({
+        menuID: "zqs-tools-menu",
+        pluginID: pid,
+        target: "main/menubar/tools",
+        menus: [
+          {
+            menuType: "menuitem",
+            l10nID: "qualitative-studio-tools-open",
+            icon: iconUrl,
+            onCommand: () => openWindow({ parentWin: Zotero.getMainWindow?.() }),
+          },
+          {
+            menuType: "menuitem",
+            l10nID: "qualitative-studio-tools-demo",
+            icon: iconUrl,
+            onCommand: () => openWindow({ parentWin: Zotero.getMainWindow?.(), initialTab: "media", loadDemo: true }),
+          },
+          {
+            menuType: "menuitem",
+            l10nID: "qualitative-studio-tools-settings",
+            onCommand: () => openPreferencesPane(),
+          },
+        ],
+      });
+      if (m1) _registeredMenuIds.push(m1);
+
+      if (!isMenuConsolidated()) {
+        const m2 = Zotero.MenuManager.registerMenu({
+          menuID: "zqs-item-menu",
+          pluginID: pid,
+          target: "main/library/item",
+          menus: [
+            {
+              menuType: "menuitem",
+              l10nID: "qualitative-studio-item-open",
+              icon: iconUrl,
+              onCommand: () => openWindow({ parentWin: Zotero.getMainWindow?.(), scopeMode: "selection" }),
+            },
+          ],
+        });
+        if (m2) _registeredMenuIds.push(m2);
+
+        const m3 = Zotero.MenuManager.registerMenu({
+          menuID: "zqs-collection-menu",
+          pluginID: pid,
+          target: "main/library/collection",
+          menus: [
+            {
+              menuType: "menuitem",
+              l10nID: "qualitative-studio-collection-open",
+              icon: iconUrl,
+              onCommand: () => openWindow({ parentWin: Zotero.getMainWindow?.(), scopeMode: "collection" }),
+            },
+          ],
+        });
+        if (m3) _registeredMenuIds.push(m3);
+      }
+
+      _usingMenuManager = _registeredMenuIds.length > 0;
+      return _usingMenuManager;
+    } catch (_) {
+      unregisterMenusViaManager();
+      return false;
+    }
+  }
+
+  function addXulMenu(doc, popupId, menuId, label, onCommand) {
+    const popup = doc && typeof doc.getElementById === "function" ? doc.getElementById(popupId) : null;
+    if (!popup || typeof doc.createXULElement !== "function") return;
+    const mi = doc.createXULElement("menuitem");
+    mi.setAttribute("id", menuId);
+    mi.setAttribute("class", MENU_CLASS);
+    mi.setAttribute("label", label);
+    mi.addEventListener("command", onCommand);
+    popup.appendChild(mi);
+    _registeredMenus.push({ doc, el: mi });
+  }
+
+  function registerMenusOnWindow(win) {
+    const doc = win && win.document;
+    if (!doc) return;
+    addXulMenu(doc, "menu_ToolsPopup", "zqs-xul-tools-open", "Qualitative Studio: Open CAQDAS Studio…", () => openWindow({ parentWin: win }));
+    if (!isMenuConsolidated()) {
+      addXulMenu(doc, "zotero-itemmenu", "zqs-xul-item-open", "Qualitative Studio: Code & Triangulate Selected Item(s)…", () =>
+        openWindow({ parentWin: win, scopeMode: "selection" })
+      );
+      addXulMenu(doc, "zotero-collectionmenu", "zqs-xul-col-open", "Qualitative Studio: Open CAQDAS Studio on Collection…", () =>
+        openWindow({ parentWin: win, scopeMode: "collection" })
+      );
+    }
+  }
+
+  async function registerPrefPane() {
+    if (typeof Zotero === "undefined" || !Zotero.PreferencePanes || typeof Zotero.PreferencePanes.register !== "function") return;
+    try {
+      const base = typeof rootURI === "string" ? rootURI : "chrome://qualitative-studio/";
+      _prefPaneID = await Zotero.PreferencePanes.register({
+        pluginID: typeof addonID !== "undefined" ? addonID : "zotero-qualitative-studio@asstrole",
+        src: base + "content/preferences.xhtml",
+        scripts: [
+          base + "content/pipeline-guide-core.js",
+          base + "content/pipeline-guide-zotero.js",
+          base + "content/preferences.js",
+        ],
+        stylesheets: [
+          base + "content/preferences.css",
+          base + "content/pipeline-guide-zotero.css",
+        ],
+        label: "Qualitative Studio",
+        image: base + "content/icons/icon.svg",
+      });
+    } catch (e) {
+      try { Zotero.logError(e); } catch (_) {}
+    }
+  }
+
+  function ensureResearcherSuiteRegistry(host) {
+    if (!host) return null;
+    if (!host.ResearcherSuiteRegistry) {
+      const plugins = new Map();
+      const subs = new Set();
+      host.ResearcherSuiteRegistry = {
+        registerPlugin(spec) {
+          if (!spec || !spec.id) return;
+          plugins.set(spec.id, spec);
+          subs.forEach((fn) => { try { fn("register", spec); } catch (_) {} });
+        },
+        unregisterPlugin(id) {
+          plugins.delete(id);
+          subs.forEach((fn) => { try { fn("unregister", { id }); } catch (_) {} });
+        },
+        getPlugin(id) { return plugins.get(id) || null; },
+        listPlugins() { return [...plugins.values()]; },
+        subscribe(fn) {
+          if (typeof fn !== "function") return () => {};
+          subs.add(fn);
+          return () => subs.delete(fn);
+        },
+      };
+    }
+    return host.ResearcherSuiteRegistry;
+  }
+
+  function syncConsolidatedMenus() {
+    const next = isMenuConsolidated();
+    if (next === _menusConsolidated && (_usingMenuManager || _registeredMenus.length > 0)) return;
+    _menusConsolidated = next;
+    unregisterMenusViaManager();
+    for (let i = 0; i < _registeredMenus.length; i++) {
+      try { _registeredMenus[i].el.remove(); } catch (_) {}
+    }
+    _registeredMenus.length = 0;
+    if (!registerMenusViaManager()) {
+      for (const w of (typeof Zotero !== "undefined" && Zotero.getMainWindows?.()) || []) {
+        registerMenusOnWindow(w);
+      }
+    }
+  }
+
+  function registerWithSuiteRegistry() {
+    if (typeof Zotero === "undefined") return;
+    const reg = ensureResearcherSuiteRegistry(Zotero);
+    if (reg && typeof reg.registerPlugin === "function") {
+      reg.registerPlugin({
+        id: PLUGIN_ID,
+        name: "Qualitative Studio",
+        layer: 1.5,
+        version: typeof addonVersion !== "undefined" ? addonVersion : DEFAULT_VERSION,
+        getHealth: () => ({
+          id: PLUGIN_ID,
+          active: true,
+          version: typeof addonVersion !== "undefined" ? addonVersion : DEFAULT_VERSION,
+          irbArmed: Boolean(_irbMemoryStore.enabled),
+          irbRules: (_irbMemoryStore.entries || []).length,
+        }),
+        openWindow,
+        scrubIrbText: scrubIrbTextSync,
+        getQualitativeCodebookPayload,
+        getChronicleLevelReport,
+        getActions: () => [
+          {
+            id: "open-qualitative-studio",
+            label: "Open Qualitative Studio (CAQDAS)…",
+            run: (win) => openWindow({ parentWin: win || Zotero.getMainWindow?.() }),
+          },
+          {
+            id: "open-qualitative-triangulation",
+            label: "Open Empirical × Literature Triangulation…",
+            run: (win) => openWindow({ parentWin: win || Zotero.getMainWindow?.(), initialTab: "triangulation" }),
+          },
+        ],
+      });
+    }
+    if (reg && typeof reg.subscribe === "function" && !_unsubSuiteRegistry) {
+      _unsubSuiteRegistry = reg.subscribe((_ev, detail) => {
+        if (!detail || detail.id !== PLUGIN_ID) syncConsolidatedMenus();
+      });
+    }
+  }
+
+  const publicApi = {
+    PLUGIN_ID,
+    DEFAULT_VERSION,
+    version: typeof addonVersion !== "undefined" ? addonVersion : DEFAULT_VERSION,
+    qdaCore,
+    trCore,
+    qdpxCore,
+    irbCore,
+    decodeHtmlEntities,
+    escapeHtml,
+    stripHtmlTags,
+    zoteroNoteHtmlToCodedMarkdown,
+    codedMarkdownToZoteroNoteHtml,
+    applyCodeRefactorToZoteroNoteHtml,
+    extractCitekeyFromItem,
+    buildQualitativeIndexFromItems,
+    harvestLibraryIndex,
+    getPref,
+    setPref,
+    getCodeDefinitions,
+    saveCodeDefinitions,
+    registerCodeDefinition,
+    getAuditTrailEntries,
+    appendAuditTrailEntry,
+    loadIrbStore,
+    saveIrbStore,
+    scrubIrbTextSync,
+    createZoteroNoteWithTags,
+    createAnalyticalMemoNote,
+    importTranscriptAsZoteroNote,
+    appendCodeToZoteroTranscriptNote,
+    executeCodeRenameOrMergeInZotero,
+    sendTriangulationToEvidenceLoom,
+    stageInShareKit,
+    getQualitativeCodebookPayload,
+    getChronicleLevelReport,
+    getSuiteCompanions,
+    openWindow,
+    openCommandCenterOrStudio,
+    openPreferencesPane,
+    openZoteroUri,
+    hooks: {
+      async onStartup() {
+        await loadIrbStore();
+        await registerPrefPane();
+        for (const win of Zotero.getMainWindows()) {
+          win?.MozXULElement?.insertFTLIfNeeded?.("qualitative-studio.ftl");
+        }
+        _menusConsolidated = isMenuConsolidated();
+        if (!registerMenusViaManager()) {
+          for (const win of Zotero.getMainWindows()) {
+            registerMenusOnWindow(win);
+          }
+        }
+        registerWithSuiteRegistry();
+        try {
+          const pgz = (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero) || Zotero.AporiaPipelineGuideZotero;
+          pgz?.registerAporiaLocalBridgeOwner?.(Zotero, {
+            ownerId: typeof addonID !== "undefined" ? addonID : "zotero-qualitative-studio@asstrole",
+            addonVersion: typeof addonVersion !== "undefined" ? addonVersion : DEFAULT_VERSION,
+          });
+        } catch (_) {}
+      },
+      async onMainWindowLoad(win) {
+        win?.MozXULElement?.insertFTLIfNeeded?.("qualitative-studio.ftl");
+        if (!_usingMenuManager) registerMenusOnWindow(win);
+        try {
+          const pgz =
+            win?.AporiaPipelineGuideZotero ||
+            (typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null) ||
+            Zotero?.AporiaPipelineGuideZotero;
+          if (pgz && typeof pgz.bindF4DoctorShortcut === "function" && win?.document) {
+            pgz.bindF4DoctorShortcut(win, win.document, {
+              cssUri: (typeof rootURI === "string" ? rootURI : "chrome://qualitative-studio/") + "content/pipeline-guide-zotero.css",
+              stageId: "l15",
+              sourcePluginId: "zotero-qualitative-studio@asstrole",
+              sourcePluginName: "Qualitative Studio (Zotero)",
+            });
+          }
+          if (pgz && typeof pgz.ensureZoteroSuiteStatusBar === "function" && win?.document) {
+            pgz.ensureZoteroSuiteStatusBar(win, win.document);
+          }
+        } catch (_) {}
+      },
+      async onMainWindowUnload(win) {
+        try {
+          const pg = win?.AporiaPipelineGuideZotero || (typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null);
+          pg?.teardownZoteroWindowOverlays?.(win);
+        } catch (_) {}
+        for (let i = _registeredMenus.length - 1; i >= 0; i--) {
+          if (_registeredMenus[i].doc === win.document) {
+            try { _registeredMenus[i].el.remove(); } catch (_) {}
+            _registeredMenus.splice(i, 1);
+          }
+        }
+      },
+      async onShutdown() {
+        _menusConsolidated = false;
+        if (typeof _unsubSuiteRegistry === "function") {
+          try { _unsubSuiteRegistry(); } catch (_) {}
+          _unsubSuiteRegistry = null;
+        }
+        unregisterMenusViaManager();
+        for (let i = 0; i < _registeredMenus.length; i++) {
+          try { _registeredMenus[i].el.remove(); } catch (_) {}
+        }
+        _registeredMenus.length = 0;
+        if (_studioWin && !isDeadWin(_studioWin)) {
+          try { _studioWin.close(); } catch (_) {}
+          _studioWin = null;
+        }
+        for (const win of Zotero.getMainWindows?.() || []) {
+          try {
+            const pg = win?.AporiaPipelineGuideZotero || (typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null);
+            pg?.teardownZoteroWindowOverlays?.(win);
+          } catch (_) {}
+        }
+        if (_prefPaneID && Zotero.PreferencePanes && typeof Zotero.PreferencePanes.unregister === "function") {
+          try { Zotero.PreferencePanes.unregister(_prefPaneID); } catch (_) {}
+          _prefPaneID = null;
+        }
+        try {
+          const pgz = (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero) || Zotero.AporiaPipelineGuideZotero;
+          pgz?.unregisterAporiaLocalBridgeOwner?.(Zotero, typeof addonID !== "undefined" ? addonID : "zotero-qualitative-studio@asstrole");
+        } catch (_) {}
+        if (Zotero.ResearcherSuiteRegistry && typeof Zotero.ResearcherSuiteRegistry.unregisterPlugin === "function") {
+          try { Zotero.ResearcherSuiteRegistry.unregisterPlugin(PLUGIN_ID); } catch (_) {}
+        }
+      },
+    },
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = publicApi;
+  }
+  if (typeof Zotero !== "undefined" && Zotero) {
+    Zotero.QualitativeStudio = publicApi;
+  } else if (root) {
+    root.ZoteroQualitativeStudio = publicApi;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this);
