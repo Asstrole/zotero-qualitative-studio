@@ -8,7 +8,7 @@
 
   const PREF_PREFIX = "extensions.zotero.qualitative-studio.";
   const PLUGIN_ID = "zotero-qualitative-studio";
-  const DEFAULT_VERSION = "1.0.0";
+  const DEFAULT_VERSION = "1.0.1";
   const MENU_CLASS = "zqs-injected-menu";
   const IRB_LOCAL_FILENAME = "aporia-irb-shield-local-only.json";
 
@@ -1075,16 +1075,31 @@
   async function stageInShareKit(assets, parentWin) {
     const list = Array.isArray(assets) ? assets : [];
     const scrubbed = list.map((a) => Object.assign({}, a, {
+      stageId: a.stageId || "l1_5",
+      sourceLabel: a.sourceLabel || "Qualitative Studio",
       content: typeof a.content === "string" ? scrubIrbTextSync(a.content) : a.content,
     }));
-    if (typeof Zotero !== "undefined" && Zotero.TaxonomyTriage && Zotero.TaxonomyTriage.api && typeof Zotero.TaxonomyTriage.api.stageAssetsInShareKit === "function") {
-      await Zotero.TaxonomyTriage.api.stageAssetsInShareKit(scrubbed, {
-        parentWin: parentWin || (Zotero.getMainWindow && Zotero.getMainWindow()),
-        openShareTab: true,
+    const targetWin = parentWin || (typeof Zotero !== "undefined" && Zotero.getMainWindow && Zotero.getMainWindow());
+    const pgz =
+      (targetWin && targetWin.AporiaPipelineGuideZotero) ||
+      (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero) ||
+      (typeof Zotero !== "undefined" && Zotero.AporiaPipelineGuideZotero);
+    if (pgz && typeof pgz.stageZoteroShareKitAssets === "function") {
+      await pgz.stageZoteroShareKitAssets(targetWin, scrubbed, {
+        stageId: "l1_5",
+        sourceLabel: "Qualitative Studio",
+        openShareTab: false,
       });
       return { ok: true, staged: scrubbed.length };
     }
-    return { ok: false, error: "Install or enable Taxonomy Triage (Command Center) in Zotero to stage Colleague Share Kits." };
+    if (typeof Zotero !== "undefined" && Zotero.TaxonomyTriage && Zotero.TaxonomyTriage.api && typeof Zotero.TaxonomyTriage.api.stageAssetsInShareKit === "function") {
+      await Zotero.TaxonomyTriage.api.stageAssetsInShareKit(scrubbed, {
+        parentWin: targetWin,
+        openShareTab: false,
+      });
+      return { ok: true, staged: scrubbed.length };
+    }
+    return { ok: false, error: "Share Kit Cart runtime unavailable." };
   }
 
   function getQualitativeCodebookPayload(index) {

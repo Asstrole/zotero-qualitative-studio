@@ -51,13 +51,13 @@ function loadBootstrapHarness({ loadSubScriptImpl, reason = 5 }) {
   };
   vm.runInNewContext(src, ctx);
   return {
-    run: () => ctx.startup({ id: "zotero-qualitative-studio@asstrole", version: "1.0.0", rootURI: "jar:file:///zqs.xpi!/" }, reason),
+    run: () => ctx.startup({ id: "zotero-qualitative-studio@asstrole", version: "1.0.1", rootURI: "jar:file:///zqs.xpi!/" }, reason),
     getDestructCount: () => destructCount,
   };
 }
 
-test("DEFAULT_VERSION matches addon/manifest.json (1.0.0) and Zotero 7-11 range", () => {
-  assert.equal(adapter.DEFAULT_VERSION, "1.0.0");
+test("DEFAULT_VERSION matches addon/manifest.json (1.0.1) and Zotero 7-11 range", () => {
+  assert.equal(adapter.DEFAULT_VERSION, "1.0.1");
   assert.equal(adapter.DEFAULT_VERSION, manifest.version);
   assert.equal(manifest.applications.zotero.id, "zotero-qualitative-studio@asstrole");
   assert.equal(manifest.applications.zotero.strict_min_version, "6.999");
