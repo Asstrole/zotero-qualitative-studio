@@ -111,9 +111,11 @@
 
 .zqs-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  row-gap: 6px;
   padding: 10px 16px;
   background: var(--zqs-panel);
   border-bottom: 1px solid var(--zqs-border);
@@ -123,6 +125,8 @@
 .zqs-brand {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
   gap: 11px;
   min-width: 0;
 }
@@ -144,10 +148,11 @@
 
 .zqs-brand-right {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .zqs-stat-pill {
@@ -271,6 +276,13 @@
   font-size: 11px;
 }
 
+.zqs-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+  filter: none;
+}
+
 .zqs-status {
   margin: 8px 16px 0;
   padding: 7px 12px;
@@ -389,6 +401,10 @@
   color: var(--zqs-fg);
   font-family: inherit;
   font-size: 12px;
+}
+
+input[type="search"].zqs-input {
+  min-width: 230px;
 }
 
 .zqs-textarea {

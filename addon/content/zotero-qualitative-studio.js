@@ -14,6 +14,7 @@
 
   const qdaCore = (function () {
     if (typeof QdaCore !== "undefined" && QdaCore) return QdaCore;
+    if (typeof root !== "undefined" && root && root.QualitativeStudioCore) return root.QualitativeStudioCore;
     if (typeof require === "function") {
       try { return require("./qda-core.js"); } catch (_) {}
     }
@@ -22,6 +23,7 @@
 
   const trCore = (function () {
     if (typeof TranscriptCore !== "undefined" && TranscriptCore) return TranscriptCore;
+    if (typeof root !== "undefined" && root && root.QualitativeTranscriptCore) return root.QualitativeTranscriptCore;
     if (typeof require === "function") {
       try { return require("./transcript-core.js"); } catch (_) {}
     }
@@ -30,6 +32,7 @@
 
   const qdpxCore = (function () {
     if (typeof QdpxCore !== "undefined" && QdpxCore) return QdpxCore;
+    if (typeof root !== "undefined" && root && root.QualitativeQdpxCore) return root.QualitativeQdpxCore;
     if (typeof require === "function") {
       try { return require("./qdpx-core.js"); } catch (_) {}
     }
@@ -322,6 +325,16 @@
     return "";
   }
 
+  /**
+   * Returns true for machine/routing/suite housekeeping tags that must never enter the
+   * user-facing qualitative Codebook (`#zotero/note/u/<KEY>`, `#ai-first-pass`, `#qualitative-memo`, etc.).
+   */
+  function isReservedSuiteSystemTag(rawCode) {
+    const c = String(rawCode || "").trim().replace(/^#+/, "").toLowerCase();
+    if (!c) return true;
+    return /^(?:zotero\/note(?:\/|$)|ai-first-pass$|ai-visual-board|qualitative-(?:memo|transcript|imported|triangulation)$|analytical-memo$|evidence-loom(?:-|$)|atelier-organon$|taxonomy-(?:triage|playground|notetaker)$|living-frontier$|library-sentinel(?:-|$)|obsidian-literature-note$)/i.test(c);
+  }
+
   // ── 2. Zotero Runtime State & Preferences ────────────────────────────────
 
   let _studioWin = null;
@@ -332,6 +345,7 @@
   const _registeredMenuIds = [];
   const _registeredMenus = [];
   let _irbMemoryStore = { enabled: false, entries: [] };
+  let _irbStoreCorruptError = "";
 
   function isDeadWin(w) {
     if (!w) return true;
@@ -435,41 +449,123 @@
     return "";
   }
 
+  function countRawIrbRuleSources(parsed) {
+    if (!parsed || typeof parsed !== "object") return 0;
+    if (Array.isArray(parsed)) return parsed.length;
+    let count = 0;
+    for (const k of ["entries", "participants", "pseudonyms"]) {
+      if (Array.isArray(parsed[k])) count += parsed[k].length;
+    }
+    for (const k of ["rules", "mappings", "realToPseudo", "pseudoToReal"]) {
+      const v = parsed[k];
+      if (Array.isArray(v)) count += v.length;
+      else if (v && typeof v === "object") count += Object.keys(v).length;
+    }
+    return count;
+  }
+
+  function validateAndNormalizeParsedIrbJson(parsed, fileLabel) {
+    const label = fileLabel || IRB_LOCAL_FILENAME;
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error(`Local IRB Shield file (${label}) must contain a JSON object or array.`);
+    }
+    if (!Array.isArray(parsed)) {
+      if (parsed.enabled !== undefined && typeof parsed.enabled !== "boolean") {
+        throw new Error(`Local IRB Shield file (${label}) has a non-boolean "enabled" field.`);
+      }
+      for (const arrKey of ["entries", "participants", "pseudonyms"]) {
+        if (parsed[arrKey] !== undefined && !Array.isArray(parsed[arrKey])) {
+          throw new Error(`Local IRB Shield file (${label}) has invalid "${arrKey}" structure.`);
+        }
+      }
+      for (const mapKey of ["realToPseudo", "pseudoToReal"]) {
+        if (parsed[mapKey] !== undefined && (!parsed[mapKey] || typeof parsed[mapKey] !== "object" || Array.isArray(parsed[mapKey]))) {
+          throw new Error(`Local IRB Shield file (${label}) has invalid "${mapKey}" map structure.`);
+        }
+      }
+      for (const flexKey of ["rules", "mappings"]) {
+        if (parsed[flexKey] !== undefined && (!parsed[flexKey] || typeof parsed[flexKey] !== "object")) {
+          throw new Error(`Local IRB Shield file (${label}) has invalid "${flexKey}" structure.`);
+        }
+      }
+    }
+    const norm = irbCore && typeof irbCore.normalizePseudonymStore === "function"
+      ? irbCore.normalizePseudonymStore(parsed)
+      : {
+          enabled: Array.isArray(parsed) ? parsed.length > 0 : Boolean(parsed.enabled),
+          entries: Array.isArray(parsed) ? parsed : (Array.isArray(parsed.entries) ? parsed.entries : []),
+        };
+    const rawCount = countRawIrbRuleSources(parsed);
+    const explicitlyDisabled = !Array.isArray(parsed) && parsed.enabled === false;
+    if (!explicitlyDisabled && rawCount > 0 && (!Array.isArray(norm.entries) || norm.entries.length === 0)) {
+      throw new Error(`Local IRB Shield file (${label}) defines ${rawCount} mapping(s) with 0 valid pseudonym rules.`);
+    }
+    return {
+      enabled: explicitlyDisabled ? false : Boolean(norm.enabled || (Array.isArray(norm.entries) && norm.entries.length > 0)),
+      entries: Array.isArray(norm.entries) ? norm.entries : [],
+    };
+  }
+
   async function loadIrbStore() {
     const fp = getLocalIrbFilePath();
     if (fp && typeof IOUtils !== "undefined" && typeof IOUtils.readUTF8 === "function") {
+      let exists = false;
       try {
-        const exists = typeof IOUtils.exists === "function" ? await IOUtils.exists(fp) : true;
-        if (exists) {
-          const raw = await IOUtils.readUTF8(fp);
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === "object") {
-            _irbMemoryStore = {
-              enabled: Boolean(parsed.enabled),
-              entries: Array.isArray(parsed.entries) ? parsed.entries : [],
-            };
-            return _irbMemoryStore;
-          }
+        exists = typeof IOUtils.exists === "function" ? await IOUtils.exists(fp) : true;
+      } catch (_) {
+        exists = false;
+      }
+      if (exists) {
+        let raw = "";
+        try {
+          raw = await IOUtils.readUTF8(fp);
+        } catch (readErr) {
+          _irbStoreCorruptError = `Could not read ${IRB_LOCAL_FILENAME}: ${String((readErr && readErr.message) || readErr)}`;
+          throw new Error("IRB Shield fail-closed: " + _irbStoreCorruptError);
         }
-      } catch (_) {}
+        let parsed = null;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (parseErr) {
+          _irbStoreCorruptError = `Malformed JSON in ${IRB_LOCAL_FILENAME} (${String((parseErr && parseErr.message) || parseErr)}).`;
+          throw new Error("IRB Shield fail-closed: " + _irbStoreCorruptError);
+        }
+        try {
+          _irbMemoryStore = validateAndNormalizeParsedIrbJson(parsed, IRB_LOCAL_FILENAME);
+          _irbStoreCorruptError = "";
+          return _irbMemoryStore;
+        } catch (valErr) {
+          _irbStoreCorruptError = String((valErr && valErr.message) || valErr);
+          throw new Error("IRB Shield fail-closed: " + _irbStoreCorruptError);
+        }
+      } else {
+        _irbStoreCorruptError = "";
+      }
     }
     return _irbMemoryStore;
   }
 
   async function saveIrbStore(nextStore) {
     const s = nextStore && typeof nextStore === "object" ? nextStore : {};
+    const norm = irbCore && typeof irbCore.normalizePseudonymStore === "function"
+      ? irbCore.normalizePseudonymStore(s)
+      : {
+          enabled: Boolean(s.enabled),
+          entries: Array.isArray(s.entries)
+            ? s.entries
+                .map((e) => ({
+                  real: String((e && (e.real || e.find)) || "").trim(),
+                  pseudonym: String((e && (e.pseudonym || e.replace)) || "").trim(),
+                  category: String((e && e.category) || "person").trim(),
+                }))
+                .filter((e) => e.real && e.pseudonym)
+            : [],
+        };
     _irbMemoryStore = {
-      enabled: Boolean(s.enabled),
-      entries: Array.isArray(s.entries)
-        ? s.entries
-            .map((e) => ({
-              real: String((e && (e.real || e.find)) || "").trim(),
-              pseudonym: String((e && (e.pseudonym || e.replace)) || "").trim(),
-              category: String((e && e.category) || "person").trim(),
-            }))
-            .filter((e) => e.real && e.pseudonym)
-        : [],
+      enabled: s.enabled === false ? false : Boolean(s.enabled !== undefined ? s.enabled : norm.enabled),
+      entries: Array.isArray(norm.entries) ? norm.entries : [],
     };
+    _irbStoreCorruptError = "";
     const fp = getLocalIrbFilePath();
     if (fp && typeof IOUtils !== "undefined" && typeof IOUtils.writeUTF8 === "function") {
       try {
@@ -480,6 +576,9 @@
   }
 
   function scrubIrbTextSync(text) {
+    if (_irbStoreCorruptError) {
+      throw new Error("IRB Shield fail-closed: " + _irbStoreCorruptError);
+    }
     const raw = String(text ?? "");
     if (!raw) return raw;
     if (!_irbMemoryStore.enabled && (!_irbMemoryStore.entries || !_irbMemoryStore.entries.length)) {
@@ -568,8 +667,9 @@
       const isMemo = tagsLow.includes(memoTagLow) || tagsLow.includes("#analytical-memo") || /qs_type:\s*analytical-memo|\[!memo\]/i.test(html);
       const isTranscript = tagsLow.includes(trTagLow) || /\[\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*-\s*\d{2}:\d{2}/.test(html);
       const tagCodes = tags
-        .filter((t) => t.startsWith("#") && t.includes("/") && !tagsLow.includes(t.toLowerCase() === memoTagLow))
-        .map((t) => t.replace(/^#+/, ""));
+        .filter((t) => t.startsWith("#") && t.includes("/") && t.toLowerCase() !== memoTagLow)
+        .map((t) => (qdaCore ? qdaCore.normalizeCodePath(t) : t.replace(/^#+/, "")))
+        .filter((c) => c && !isReservedSuiteSystemTag(c));
 
       const md = zoteroNoteHtmlToCodedMarkdown(html, {
         isMemo,
@@ -583,7 +683,15 @@
       if (qdaCore) {
         const extracted = qdaCore.extractCodedSegmentsFromMarkdown(md, docPath, { docTitle: noteTitle });
         for (let i = 0; i < extracted.length; i++) {
+          const cleanSegCodes = (Array.isArray(extracted[i].codes) ? extracted[i].codes : [])
+            .map((c) => qdaCore.normalizeCodePath(c))
+            .filter((c) => c && !isReservedSuiteSystemTag(c));
+          if (!cleanSegCodes.length && extracted[i].slotNum) {
+            cleanSegCodes.push(`slot-${extracted[i].slotNum}`);
+          }
+          if (!cleanSegCodes.length) continue;
           segments.push(Object.assign({}, extracted[i], {
+            codes: cleanSegCodes,
             sourceKind: "zotero-note",
             itemID: noteItem.id || null,
             itemKey: noteItem.key || "",
@@ -592,10 +700,42 @@
           }));
         }
         if (isMemo && typeof qdaCore.parseAnalyticalMemo === "function") {
-          const parsedMemo = qdaCore.parseAnalyticalMemo(md, docPath);
-          if (parsedMemo) {
-            memos.push(Object.assign({}, parsedMemo, {
-              title: parsedMemo.title || noteTitle,
+          const parsedList = qdaCore.parseAnalyticalMemo(md, docPath);
+          const memoArr = Array.isArray(parsedList) ? parsedList : (parsedList ? [parsedList] : []);
+          const fallbackBody = stripHtmlTags(html).trim();
+          const effectiveMemos = memoArr.length
+            ? memoArr
+            : (fallbackBody ? [{ title: noteTitle, codes: tagCodes, body: fallbackBody, docPath }] : []);
+          const inlineMemoCodes = [];
+          for (let ei = 0; ei < extracted.length; ei++) {
+            const ec = Array.isArray(extracted[ei].codes) ? extracted[ei].codes : [];
+            for (let ci = 0; ci < ec.length; ci++) inlineMemoCodes.push(ec[ci]);
+          }
+          for (let mi = 0; mi < effectiveMemos.length; mi++) {
+            const pm = effectiveMemos[mi];
+            if (!pm || typeof pm !== "object") continue;
+            const cleanBody = String(pm.body || pm.excerpt || fallbackBody || "").trim();
+            const proseBodyCodes = [];
+            const bodyTagRe = /(?:^|[\s(])#([A-Za-z\u00C0-\u024F][A-Za-z0-9\u00C0-\u024F_/-]*(?:::[A-Za-z0-9\u00C0-\u024F_/-]+)*)/g;
+            let btm;
+            while ((btm = bodyTagRe.exec(cleanBody)) !== null) {
+              const tok = btm[1];
+              if (!/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(tok) && (tok.includes("/") || tok.includes("::"))) {
+                proseBodyCodes.push(tok);
+              }
+            }
+            const mergedMemoCodes = Array.from(
+              new Set(
+                [...(Array.isArray(pm.codes) ? pm.codes : []), ...tagCodes, ...inlineMemoCodes, ...proseBodyCodes]
+                  .map((c) => (qdaCore ? qdaCore.normalizeCodePath(c) : String(c || "").replace(/^#+/, "")))
+                  .filter((c) => c && !isReservedSuiteSystemTag(c))
+              )
+            );
+            memos.push(Object.assign({}, pm, {
+              title: pm.title || noteTitle,
+              codes: mergedMemoCodes,
+              body: cleanBody,
+              excerpt: String(pm.excerpt || cleanBody).slice(0, 280),
               docPath,
               itemID: noteItem.id || null,
               itemKey: noteItem.key || "",
@@ -682,11 +822,12 @@
       };
 
       if (includeTags && qdaCore) {
-        const hierTags = tags
+        const rawHierTags = tags
           .filter((t) => /^#[A-Za-z].*\//.test(t))
           .map((t) => qdaCore.normalizeCodePath(t))
           .filter(Boolean);
-        const refNoteKey = extractReferencedNoteKey(hierTags) || primaryChildNoteKey;
+        const refNoteKey = extractReferencedNoteKey(rawHierTags) || primaryChildNoteKey;
+        const hierTags = rawHierTags.filter((c) => !isReservedSuiteSystemTag(c));
         if (hierTags.length) {
           segments.push({
             id: `tag-${it.key || idx}`,
@@ -773,11 +914,15 @@
                   commentCodes.push(rt.replace(/^#+/, ""));
                 }
               }
-              const normCodes = commentCodes
+              const rawNormCodes = commentCodes
                 .map((c) => (qdaCore ? qdaCore.normalizeCodePath(c) : c))
                 .filter(Boolean);
+              const refNoteKey = extractReferencedNoteKey([annComment, ...rawNormCodes]) || primaryChildNoteKey;
+              const normCodes = rawNormCodes.filter((c) => !isReservedSuiteSystemTag(c));
+              if (!normCodes.length && slotNum) {
+                normCodes.push(`slot-${slotNum}`);
+              }
               if (normCodes.length && (annText || annComment)) {
-                const refNoteKey = extractReferencedNoteKey([annComment, ...normCodes]) || primaryChildNoteKey;
                 segments.push({
                   id: `ann-${ann.key || k}`,
                   docPath: refNoteKey ? `zotero://select/library/items/${refNoteKey}` : docPath,
@@ -1102,10 +1247,65 @@
     return { ok: false, error: "Share Kit Cart runtime unavailable." };
   }
 
+  function scrubCodeTreeForExport(nodes) {
+    if (!Array.isArray(nodes)) return [];
+    return nodes.map((n) => {
+      if (!n || typeof n !== "object") return n;
+      const copy = Object.assign({}, n);
+      if (typeof copy.description === "string") copy.description = scrubIrbTextSync(copy.description);
+      if (typeof copy.example === "string") copy.example = scrubIrbTextSync(copy.example);
+      if (typeof copy.memo === "string") copy.memo = scrubIrbTextSync(copy.memo);
+      if (Array.isArray(copy.children)) copy.children = scrubCodeTreeForExport(copy.children);
+      return copy;
+    });
+  }
+
+  function exportQdpxBytes(opts) {
+    if (!qdpxCore || typeof qdpxCore.exportQdpxArchive !== "function") {
+      throw new Error("REFI-QDA (.qdpx) exporter unavailable.");
+    }
+    const o = opts && typeof opts === "object" ? opts : {};
+    const idx = o.index && typeof o.index === "object" ? o.index : {};
+    // Fail-closed check up front even if segments/memos are empty
+    scrubIrbTextSync("probe");
+    const scrubbedProjectName = scrubIrbTextSync(String(o.projectName || "Zotero_Qualitative_Study"));
+    const scrubbedCodeTree = scrubCodeTreeForExport(Array.isArray(o.codeTree) ? o.codeTree : (idx.codeTree || []));
+    const rawSegs = Array.isArray(o.segments) ? o.segments : (Array.isArray(idx.segments) ? idx.segments : []);
+    const scrubbedSegs = rawSegs.map((s) => {
+      if (!s || typeof s !== "object") return s;
+      const next = Object.assign({}, s, {
+        text: scrubIrbTextSync(s.text || ""),
+      });
+      if (typeof s.excerpt === "string") next.excerpt = scrubIrbTextSync(s.excerpt);
+      if (typeof s.docTitle === "string") next.docTitle = scrubIrbTextSync(s.docTitle);
+      if (typeof s.speaker === "string") next.speaker = scrubIrbTextSync(s.speaker);
+      return next;
+    });
+    const rawMemos = Array.isArray(o.memos) ? o.memos : (Array.isArray(idx.memos) ? idx.memos : []);
+    const scrubbedMemos = rawMemos.map((m) => {
+      if (!m || typeof m !== "object") return m;
+      const next = Object.assign({}, m, {
+        body: scrubIrbTextSync(m.body || ""),
+      });
+      if (typeof m.title === "string") next.title = scrubIrbTextSync(m.title);
+      if (typeof m.excerpt === "string") next.excerpt = scrubIrbTextSync(m.excerpt);
+      return next;
+    });
+    return qdpxCore.exportQdpxArchive({
+      projectName: scrubbedProjectName,
+      origin: String(o.origin || "Aporia Atelier Qualitative Studio (Zotero 7–11)"),
+      codeTree: scrubbedCodeTree,
+      segments: scrubbedSegs,
+      memos: scrubbedMemos,
+    });
+  }
+
   function getQualitativeCodebookPayload(index) {
     const idx = index && typeof index === "object" ? index : { codeTree: [] };
+    scrubIrbTextSync("probe");
     if (!qdpxCore) return { xml: "", codeCount: 0 };
-    const xml = scrubIrbTextSync(qdpxCore.exportQdcCodebookXml(idx.codeTree || [], { origin: "Aporia Atelier Qualitative Studio (Zotero)" }));
+    const scrubbedTree = scrubCodeTreeForExport(idx.codeTree || []);
+    const xml = scrubIrbTextSync(qdpxCore.exportQdcCodebookXml(scrubbedTree, { origin: "Aporia Atelier Qualitative Studio (Zotero)" }));
     return {
       fileName: `Qualitative_Codebook_${new Date().toISOString().slice(0, 10)}.qdc`,
       xml,
@@ -1277,13 +1477,27 @@
   }
 
   function highlightExcerptInNoteEditor(editorInstance, excerptText) {
-    const raw = String(excerptText || "").replace(/\s+/g, " ").trim();
+    const rawInput = String(excerptText || "");
+    const lines = rawInput
+      .split(/\r?\n+/)
+      .map((ln) => ln.replace(/^#+\s+|^[-*>]\s+/, "").replace(/\s+/g, " ").trim())
+      .filter((ln) => ln.length >= 6);
+    const raw = rawInput.replace(/\s+/g, " ").trim();
     if (!editorInstance || raw.length < 6) return;
-    const candidates = [
-      raw.slice(0, 64),
-      raw.slice(0, 36),
-      raw.split(/[.!?;—–]/)[0].trim().slice(0, 48),
-    ].filter((s) => s && s.length >= 6);
+    const primaryLine = lines.find((ln, idx) => idx > 0 && ln.length >= 12) || lines.find((ln) => ln.length >= 10) || lines[0] || "";
+    const candidateSet = new Set();
+    const pushCand = (s) => {
+      const clean = String(s || "").trim();
+      if (clean.length >= 6) candidateSet.add(clean);
+    };
+    if (primaryLine) {
+      pushCand(primaryLine.slice(0, 64));
+      pushCand(primaryLine.split(/[.!?;—–]/)[0].trim().slice(0, 48));
+    }
+    pushCand(raw.slice(0, 64));
+    pushCand(raw.slice(0, 36));
+    pushCand(raw.split(/[.!?;—–]/)[0].trim().slice(0, 48));
+    const candidates = Array.from(candidateSet);
     if (!candidates.length) return;
     const attempt = () => {
       try {
@@ -1309,7 +1523,14 @@
       if (!attempt()) {
         const hostWin = editorInstance._window || (typeof Zotero !== "undefined" && Zotero.getMainWindow && Zotero.getMainWindow());
         if (hostWin && typeof hostWin.setTimeout === "function") {
-          hostWin.setTimeout(attempt, 180);
+          const retryDelays = [120, 320, 650];
+          const runRetry = (idx) => {
+            if (idx >= retryDelays.length) return;
+            hostWin.setTimeout(() => {
+              if (!attempt()) runRetry(idx + 1);
+            }, retryDelays[idx]);
+          };
+          runRetry(0);
         }
       }
     }).catch(() => {});
@@ -1778,6 +1999,10 @@
     loadIrbStore,
     saveIrbStore,
     scrubIrbTextSync,
+    scrubCodeTreeForExport,
+    exportQdpxBytes,
+    isReservedSuiteSystemTag,
+    getIrbStoreError: () => _irbStoreCorruptError,
     createZoteroNoteWithTags,
     createAnalyticalMemoNote,
     importTranscriptAsZoteroNote,
@@ -1796,7 +2021,11 @@
     openZoteroUri,
     hooks: {
       async onStartup() {
-        await loadIrbStore();
+        try {
+          await loadIrbStore();
+        } catch (e) {
+          try { Zotero.logError(e); } catch (_) {}
+        }
         await registerPrefPane();
         for (const win of Zotero.getMainWindows()) {
           win?.MozXULElement?.insertFTLIfNeeded?.("qualitative-studio.ftl");
@@ -1884,6 +2113,8 @@
       },
     },
   };
+
+  publicApi.api = publicApi;
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = publicApi;

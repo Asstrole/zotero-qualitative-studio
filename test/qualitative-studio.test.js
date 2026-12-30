@@ -238,4 +238,128 @@ test("extractReferencedNoteKey & buildQualitativeIndexFromItems resolve #zotero/
   const noteSeg = idx.segments.find((s) => s.sourceKind === "zotero-note");
   assert.ok(noteSeg);
   assert.equal(noteSeg.noteKey, "CHLD9001");
+  assert.ok(!idx.flatCodes.some((c) => /zotero\/note/i.test(c.path)), "B5-S1-F07: #zotero/note/* machine tags must never pollute codebook");
+});
+
+test("B5-S1-F01: qualitative-window.js resolves UMD globals QualitativeStudioCore, QualitativeTranscriptCore, and QualitativeQdpxCore", () => {
+  const winSrc = fs.readFileSync(path.join(__dirname, "../addon/content/qualitative-window.js"), "utf8");
+  assert.match(winSrc, /window\.QualitativeStudioCore/);
+  assert.match(winSrc, /window\.QualitativeTranscriptCore/);
+  assert.match(winSrc, /window\.QualitativeQdpxCore/);
+  assert.equal(adapter.api, adapter, "B5-S1-F10: publicApi.api self-alias must exist");
+});
+
+test("B5-S1-F02 & B5-S1-F03: exportQdpxBytes recursively scrubs codeTree/docTitle/speaker/memos and fails closed on corrupt IRB JSON + realToPseudo maps", async () => {
+  // 1. Verify 10-way irb-shield-core.js supports realToPseudo and pseudoToReal plain-object maps
+  const mapStore = irbCore.normalizePseudonymStore({
+    enabled: true,
+    realToPseudo: { "Dr. Maria Alvarez": "Participant_P07", "St. Jude Clinic": "Site_Alpha" },
+    pseudoToReal: { "Participant_P08": "Prof. Kenji Takahashi" },
+  });
+  assert.equal(mapStore.enabled, true);
+  assert.equal(mapStore.entries.length, 3);
+  const mapScrubbed = irbCore.scrubTextWithShield("Interview with Dr. Maria Alvarez and Prof. Kenji Takahashi at St. Jude Clinic.", mapStore);
+  assert.ok(!mapScrubbed.text.includes("Maria Alvarez"));
+  assert.ok(!mapScrubbed.text.includes("Kenji Takahashi"));
+  assert.ok(!mapScrubbed.text.includes("St. Jude Clinic"));
+  assert.ok(mapScrubbed.text.includes("Participant_P07"));
+  assert.ok(mapScrubbed.text.includes("Participant_P08"));
+  assert.ok(mapScrubbed.text.includes("Site_Alpha"));
+
+  // 2. Verify deep recursive .qdpx IRB scrubbing across codeTree descriptions, docTitle, speaker, memo title & body
+  await adapter.saveIrbStore({
+    enabled: true,
+    entries: [
+      { real: "Dr. Maria Alvarez", pseudonym: "Participant_P07" },
+      { real: "St. Jude Clinic", pseudonym: "Site_Alpha" },
+    ],
+  });
+  const arch = adapter.exportQdpxBytes({
+    projectName: "Study_Dr. Maria Alvarez",
+    codeTree: [
+      {
+        name: "trust",
+        path: "trust",
+        color: "#e879f9",
+        description: "Field observations from Dr. Maria Alvarez at St. Jude Clinic",
+        children: [
+          {
+            name: "lineage",
+            path: "trust/lineage",
+            color: "#38bdf8",
+            description: "Follow-up with Dr. Maria Alvarez",
+            children: [],
+          },
+        ],
+      },
+    ],
+    segments: [
+      {
+        id: "seg-1",
+        docPath: "zotero://select/library/items/NOTE1",
+        docTitle: "Transcript — Dr. Maria Alvarez (St. Jude Clinic)",
+        speaker: "Dr. Maria Alvarez",
+        text: "At St. Jude Clinic, Dr. Maria Alvarez verified provenance.",
+        codes: ["trust/lineage"],
+      },
+    ],
+    memos: [
+      {
+        title: "Memo on Dr. Maria Alvarez",
+        body: "Reflexive note regarding St. Jude Clinic session with Dr. Maria Alvarez.",
+        codes: ["trust"],
+      },
+    ],
+  });
+  const rawZipAscii = Buffer.from(arch.bytes).toString("utf8");
+  assert.ok(!rawZipAscii.includes("Maria Alvarez"), "zero real participant names in .qdpx archive");
+  assert.ok(!rawZipAscii.includes("St. Jude Clinic"), "zero real site names in .qdpx archive");
+  assert.ok(rawZipAscii.includes("Participant_P07"), "pseudonym applied inside .qdpx archive");
+  assert.ok(rawZipAscii.includes("Site_Alpha"), "site pseudonym applied inside .qdpx archive");
+
+  // 3. Simulate malformed aporia-irb-shield-local-only.json on disk -> fail-closed throw!
+  const prevZotero = globalThis.Zotero;
+  const prevIOUtils = globalThis.IOUtils;
+  try {
+    globalThis.Zotero = { Profile: { dir: "/mock-profile" } };
+    globalThis.IOUtils = {
+      exists: async () => true,
+      readUTF8: async () => "{ malformed json !!!",
+      writeUTF8: async () => {},
+    };
+    await assert.rejects(() => adapter.loadIrbStore(), /IRB Shield fail-closed/i);
+    assert.throws(() => adapter.scrubIrbTextSync("Any text"), /IRB Shield fail-closed/i);
+    assert.throws(() => adapter.exportQdpxBytes({ segments: [], memos: [], codeTree: [] }), /IRB Shield fail-closed/i);
+  } finally {
+    // Restore clean unarmed IRB store
+    globalThis.IOUtils = {
+      exists: async () => false,
+      readUTF8: async () => "{}",
+      writeUTF8: async () => {},
+    };
+    await adapter.saveIrbStore({ enabled: false, entries: [] });
+    globalThis.Zotero = prevZotero;
+    globalThis.IOUtils = prevIOUtils;
+  }
+});
+
+test("B5-S1-F04 & B5-S1-F07: buildQualitativeIndexFromItems unwraps parseAnalyticalMemo array and filters reserved machine tags", () => {
+  const idx = adapter.buildQualitativeIndexFromItems([
+    {
+      id: 501,
+      key: "MEMO0501",
+      itemType: "note",
+      isNote: () => true,
+      tags: ["#qualitative-memo", "#authenticity/aporia", "#zotero/note/u/MEMO0501", "#ai-first-pass"],
+      getNoteTitle: () => "Reflexive Memo on Studio Lineage",
+      getNote: () => "<h1>Reflexive Memo on Studio Lineage</h1><p>Collectors contrast technical hashes with studio history #provenance/lineage.</p>",
+    },
+  ]);
+  assert.equal(idx.memos.length, 1);
+  assert.equal(idx.memos[0].title, "Reflexive Memo on Studio Lineage");
+  assert.match(idx.memos[0].body, /Collectors contrast technical hashes/);
+  assert.ok(idx.memos[0].codes.includes("authenticity/aporia"));
+  assert.ok(idx.memos[0].codes.includes("provenance/lineage"));
+  assert.ok(!idx.memos[0].codes.some((c) => /zotero\/note|ai-first-pass|qualitative-memo/i.test(c)));
+  assert.ok(!idx.flatCodes.some((c) => /zotero\/note|ai-first-pass|qualitative-memo/i.test(c.path)));
 });

@@ -239,9 +239,10 @@
     return z && z.QualitativeStudio ? z.QualitativeStudio : null;
   }
 
-  const qdaCore = window.QdaCore || window.AporiaQdaCore || null;
-  const trCore = window.TranscriptCore || window.AporiaTranscriptCore || null;
-  const qdpxCore = window.QdpxCore || window.AporiaQdpxCore || null;
+  const _bootApi = getApi();
+  const qdaCore = window.QualitativeStudioCore || window.QdaCore || window.AporiaQdaCore || (_bootApi && _bootApi.qdaCore) || null;
+  const trCore = window.QualitativeTranscriptCore || window.TranscriptCore || window.AporiaTranscriptCore || (_bootApi && _bootApi.trCore) || null;
+  const qdpxCore = window.QualitativeQdpxCore || window.QdpxCore || window.AporiaQdpxCore || (_bootApi && _bootApi.qdpxCore) || null;
 
   function detectInitialTheme() {
     try {
@@ -611,7 +612,7 @@
     modal.setAttribute("aria-modal", "true");
 
     const head = el(doc, "div", "zqs-modal-head aa-uhead is-modal");
-    head.setAttribute("data-aa-tone", "l15");
+    head.setAttribute("data-aa-tone", "qual");
     const left = el(doc, "div", "zqs-brand");
     const logoHost = el(doc, "span", "zqs-logo aa-uhead-bento");
     appendSafeSvg(doc, logoHost, renderStudioLogoBentoSVG(state.theme));
@@ -619,7 +620,7 @@
     const tStack = el(doc, "div", "");
     tStack.appendChild(el(doc, "h3", "zqs-title", titleText));
     if (typeof AporiaPipelineGuideZotero !== "undefined" && typeof AporiaPipelineGuideZotero.appendStagePill === "function") {
-      AporiaPipelineGuideZotero.appendStagePill(doc, tStack, "l15", { tone: "l15" });
+      AporiaPipelineGuideZotero.appendStagePill(doc, tStack, "l15", { tone: "qual" });
     }
     left.appendChild(tStack);
     head.appendChild(left);
@@ -1651,17 +1652,42 @@
     qdpxCard.appendChild(el(doc, "strong", "", ".QDPX · Full REFI-QDA Project Archive"));
     qdpxCard.appendChild(el(doc, "div", "zqs-banner-desc", "Packages project.qde + plain-text sources, character-offset coding selections, and analytical memos (IRB-scrubbed when armed)."));
     const qdpxActs = el(doc, "div", "zqs-row");
+    const scrubNodeList = (nodes) => {
+      if (!Array.isArray(nodes)) return [];
+      return nodes.map((n) => {
+        if (!n || typeof n !== "object") return n;
+        const copy = Object.assign({}, n);
+        if (typeof copy.description === "string") copy.description = api ? api.scrubIrbTextSync(copy.description) : copy.description;
+        if (typeof copy.example === "string") copy.example = api ? api.scrubIrbTextSync(copy.example) : copy.example;
+        if (typeof copy.memo === "string") copy.memo = api ? api.scrubIrbTextSync(copy.memo) : copy.memo;
+        if (Array.isArray(copy.children)) copy.children = scrubNodeList(copy.children);
+        return copy;
+      });
+    };
     const buildQdpxNow = () => {
+      if (api && typeof api.exportQdpxBytes === "function") {
+        return api.exportQdpxBytes({
+          index: state.index,
+          projectName: "Zotero_Qualitative_Study",
+          origin: "Aporia Atelier Qualitative Studio (Zotero 7–11)",
+        });
+      }
       const scrubbedSegs = state.index.segments.map((s) => Object.assign({}, s, {
-        text: api ? api.scrubIrbTextSync(s.text) : s.text,
+        text: api ? api.scrubIrbTextSync(s.text || "") : (s.text || ""),
+        excerpt: typeof s.excerpt === "string" ? (api ? api.scrubIrbTextSync(s.excerpt) : s.excerpt) : s.excerpt,
+        docTitle: typeof s.docTitle === "string" ? (api ? api.scrubIrbTextSync(s.docTitle) : s.docTitle) : s.docTitle,
+        speaker: typeof s.speaker === "string" ? (api ? api.scrubIrbTextSync(s.speaker) : s.speaker) : s.speaker,
       }));
       const scrubbedMemos = state.index.memos.map((m) => Object.assign({}, m, {
+        title: typeof m.title === "string" ? (api ? api.scrubIrbTextSync(m.title) : m.title) : m.title,
         body: api ? api.scrubIrbTextSync(m.body || "") : (m.body || ""),
+        excerpt: typeof m.excerpt === "string" ? (api ? api.scrubIrbTextSync(m.excerpt) : m.excerpt) : m.excerpt,
       }));
+      const scrubbedProj = api ? api.scrubIrbTextSync("Zotero_Qualitative_Study") : "Zotero_Qualitative_Study";
       return qdpxCore.exportQdpxArchive({
-        projectName: "Zotero_Qualitative_Study",
+        projectName: scrubbedProj,
         origin: "Aporia Atelier Qualitative Studio (Zotero 7–11)",
-        codeTree: state.index.codeTree,
+        codeTree: scrubNodeList(state.index.codeTree),
         segments: scrubbedSegs,
         memos: scrubbedMemos,
       });
@@ -1669,17 +1695,22 @@
 
     const expQdpxBtn = el(doc, "button", "zqs-btn is-primary", "Export project (.qdpx)");
     expQdpxBtn.addEventListener("click", async () => {
-      const arch = buildQdpxNow();
-      if (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero.initZoteroFilePicker) {
-        const fp = AporiaPipelineGuideZotero.initZoteroFilePicker(window, "Export REFI-QDA Project (.qdpx)", "save", [["REFI-QDA Project (*.qdpx)", "*.qdpx"]], arch.fileName);
-        if (fp) {
-          const rv = await new Promise((r) => fp.open(r));
-          if ((rv === 0 || rv === 2) && fp.file) {
-            await IOUtils.write(fp.file.path, arch.bytes);
-            setStatus(`Exported ${fp.file.leafName} (${arch.stats.codeCount} codes, ${arch.stats.selectionCount} selections).`, false);
-            render();
+      try {
+        const arch = buildQdpxNow();
+        if (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero.initZoteroFilePicker) {
+          const fp = AporiaPipelineGuideZotero.initZoteroFilePicker(window, "Export REFI-QDA Project (.qdpx)", "save", [["REFI-QDA Project (*.qdpx)", "*.qdpx"]], arch.fileName);
+          if (fp) {
+            const rv = await new Promise((r) => fp.open(r));
+            if ((rv === 0 || rv === 2) && fp.file) {
+              await IOUtils.write(fp.file.path, arch.bytes);
+              setStatus(`Exported ${fp.file.leafName} (${arch.stats.codeCount} codes, ${arch.stats.selectionCount} selections).`, false);
+              render();
+            }
           }
         }
+      } catch (e) {
+        setStatus("Export blocked: " + String((e && e.message) || e), true);
+        render();
       }
     });
     qdpxActs.appendChild(expQdpxBtn);
@@ -1687,18 +1718,22 @@
     const expQdpxSk = el(doc, "button", "zqs-btn", "🎁 Export .qdpx + Share Kit");
     expQdpxSk.addEventListener("click", async () => {
       if (!api) return;
-      const arch = buildQdpxNow();
-      const res = await api.stageInShareKit([
-        {
-          id: "zqs_qdpx_project",
-          title: arch.fileName,
-          fileName: arch.fileName,
-          ext: ".qdpx",
-          collection: "L1.5 Qualitative Studio",
-          bytes: arch.bytes,
-        },
-      ], window.opener || window);
-      setStatus(res.ok ? `Staged ${arch.fileName} into Colleague Share Kit.` : res.error, !res.ok);
+      try {
+        const arch = buildQdpxNow();
+        const res = await api.stageInShareKit([
+          {
+            id: "zqs_qdpx_project",
+            title: arch.fileName,
+            fileName: arch.fileName,
+            ext: ".qdpx",
+            collection: "L1.5 Qualitative Studio",
+            bytes: arch.bytes,
+          },
+        ], window.opener || window);
+        setStatus(res.ok ? `Staged ${arch.fileName} into Colleague Share Kit.` : res.error, !res.ok);
+      } catch (e) {
+        setStatus("Share Kit staging blocked: " + String((e && e.message) || e), true);
+      }
       render();
     });
     qdpxActs.appendChild(expQdpxSk);
@@ -1711,19 +1746,24 @@
     const qdcActs = el(doc, "div", "zqs-row");
     const expQdcBtn = el(doc, "button", "zqs-btn", "Export codebook (.qdc)");
     expQdcBtn.addEventListener("click", async () => {
-      const xml = api
-        ? api.getQualitativeCodebookPayload(state.index).xml
-        : qdpxCore.exportQdcCodebookXml(state.index.codeTree);
-      if (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero.initZoteroFilePicker) {
-        const fp = AporiaPipelineGuideZotero.initZoteroFilePicker(window, "Export REFI-QDA Codebook (.qdc)", "save", [["REFI-QDA Codebook (*.qdc)", "*.qdc"]], "Qualitative_Codebook.qdc");
-        if (fp) {
-          const rv = await new Promise((r) => fp.open(r));
-          if ((rv === 0 || rv === 2) && fp.file) {
-            await IOUtils.writeUTF8(fp.file.path, xml);
-            setStatus(`Exported codebook ${fp.file.leafName}.`, false);
-            render();
+      try {
+        const xml = api
+          ? api.getQualitativeCodebookPayload(state.index).xml
+          : qdpxCore.exportQdcCodebookXml(scrubNodeList(state.index.codeTree));
+        if (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero.initZoteroFilePicker) {
+          const fp = AporiaPipelineGuideZotero.initZoteroFilePicker(window, "Export REFI-QDA Codebook (.qdc)", "save", [["REFI-QDA Codebook (*.qdc)", "*.qdc"]], "Qualitative_Codebook.qdc");
+          if (fp) {
+            const rv = await new Promise((r) => fp.open(r));
+            if ((rv === 0 || rv === 2) && fp.file) {
+              await IOUtils.writeUTF8(fp.file.path, xml);
+              setStatus(`Exported codebook ${fp.file.leafName}.`, false);
+              render();
+            }
           }
         }
+      } catch (e) {
+        setStatus("Codebook export blocked: " + String((e && e.message) || e), true);
+        render();
       }
     });
     qdcActs.appendChild(expQdcBtn);
@@ -1731,18 +1771,22 @@
     const expQdcSk = el(doc, "button", "zqs-btn", "🎁 Export .qdc + Share Kit");
     expQdcSk.addEventListener("click", async () => {
       if (!api) return;
-      const payload = api.getQualitativeCodebookPayload(state.index);
-      const res = await api.stageInShareKit([
-        {
-          id: "zqs_qdc_codebook",
-          title: payload.fileName,
-          fileName: payload.fileName,
-          ext: ".qdc",
-          collection: "L1.5 Qualitative Studio",
-          content: payload.xml,
-        },
-      ], window.opener || window);
-      setStatus(res.ok ? `Staged ${payload.fileName} into Colleague Share Kit.` : res.error, !res.ok);
+      try {
+        const payload = api.getQualitativeCodebookPayload(state.index);
+        const res = await api.stageInShareKit([
+          {
+            id: "zqs_qdc_codebook",
+            title: payload.fileName,
+            fileName: payload.fileName,
+            ext: ".qdc",
+            collection: "L1.5 Qualitative Studio",
+            content: payload.xml,
+          },
+        ], window.opener || window);
+        setStatus(res.ok ? `Staged ${payload.fileName} into Colleague Share Kit.` : res.error, !res.ok);
+      } catch (e) {
+        setStatus("Share Kit staging blocked: " + String((e && e.message) || e), true);
+      }
       render();
     });
     qdcActs.appendChild(expQdcSk);
@@ -1843,7 +1887,7 @@
     // Unified Header
     const header = el(doc, "div", "zqs-header");
     const brand = el(doc, "div", "zqs-brand aa-uhead is-workspace");
-    brand.setAttribute("data-aa-tone", "l15");
+    brand.setAttribute("data-aa-tone", "qual");
     const logoHost = el(doc, "span", "zqs-logo aa-uhead-bento");
     appendSafeSvg(doc, logoHost, renderStudioLogoBentoSVG(state.theme));
     brand.appendChild(logoHost);
@@ -1859,7 +1903,7 @@
       }
       if (typeof pgz.stackWorkspaceTitleAndStagePill === "function") {
         pgz.stackWorkspaceTitleAndStagePill(doc, titleEl, "l15", {
-          tone: "l15",
+          tone: "qual",
           selfTarget: "qualitative-studio",
           showWorkspaceRow: true,
         });
