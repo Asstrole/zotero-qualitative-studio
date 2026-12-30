@@ -263,6 +263,16 @@
     searchQuery: "",
     selectedCode: "",
     coocScope: "segment",
+    coocTopN: 16,
+    satWindow: 3,
+    analyticsLayout: "bento",
+    analyticsCardOrder: ["heatmap", "saturation", "sankey"],
+    analyticsSplits: { twoCol: 50, heatmap: 54, sat: 56 },
+    analyticsCardHeights: {},
+    analyticsInnerHeights: { heatmap: 0, sat: 0 },
+    inspectorTabs: [],
+    activeInspectorKey: "",
+    _activeSplitterTeardown: null,
     selectedPair: null,
     triBucket: "all",
     showSankey: false,
@@ -1376,30 +1386,434 @@
     body.appendChild(cuePane);
   }
 
-  // ── Tab 4: Matrix & Saturation ────────────────────────────────────────────
+  // ── Tab 4: Matrix & Saturation (1:1 Parity with Obsidian Qualitative Studio) ──
+
+  function cleanupZoteroSplitter() {
+    if (typeof state._activeSplitterTeardown === "function") {
+      try { state._activeSplitterTeardown(); } catch (_) {}
+      state._activeSplitterTeardown = null;
+    }
+  }
+
+  async function saveZoteroStudioSvgExport(doc, svgMarkup, defaultFileName) {
+    const api = getApi();
+    const cleanSvg = api && typeof api.scrubIrbTextSync === "function" ? api.scrubIrbTextSync(svgMarkup) : svgMarkup;
+    if (typeof AporiaPipelineGuideZotero !== "undefined" && typeof AporiaPipelineGuideZotero.initZoteroFilePicker === "function") {
+      try {
+        const picked = AporiaPipelineGuideZotero.initZoteroFilePicker(
+          window,
+          "Export Vector Chart (.svg)",
+          "modeSave",
+          [["SVG Vector Image (*.svg)", "*.svg"]],
+          defaultFileName
+        );
+        const fp = picked && picked.fp ? picked.fp : picked;
+        if (fp) {
+          fp.defaultString = defaultFileName;
+          fp.defaultExtension = "svg";
+          if (typeof fp.appendFilter === "function") fp.appendFilter("SVG Vector Image (*.svg)", "*.svg");
+          const rv = await new Promise((r) => fp.open(r));
+          if ((rv === 0 || rv === 2) && fp.file && fp.file.path) {
+            await IOUtils.writeUTF8(fp.file.path, cleanSvg);
+            setStatus(`Saved ${fp.file.leafName}.`, false);
+            render();
+            return true;
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function renderZoteroHeatmapInspector(doc, target, hmHost, matrix) {
+    const api = getApi();
+    const resolveCodeColor = (codePath) => {
+      const defs = (state.index && state.index.codeDefs) || {};
+      const custom = defs[codePath] && defs[codePath].color;
+      return qdaCore.normalizeHexColor(custom) || qdaCore.deterministicColor(codePath);
+    };
+
+    const openPairSubTab = (codeA, codeB, countHint) => {
+      if (!codeA) return;
+      const up = qdaCore.upsertInspectorDetailTab(
+        state.inspectorTabs,
+        { codeA, codeB: codeB || codeA, count: countHint },
+        { resolveColor: resolveCodeColor, maxTabs: 6 }
+      );
+      state.inspectorTabs = up.tabs;
+      state.activeInspectorKey = up.activeKey;
+      draw();
+    };
+
+    const draw = () => {
+      while (target.firstChild) target.removeChild(target.firstChild);
+      const summary = qdaCore.summarizeMatrixInspectorModel(matrix, {
+        limitPairs: 12,
+        limitFreqs: 10,
+        resolveColor: resolveCodeColor,
+      });
+      const activeTab = state.activeInspectorKey
+        ? state.inspectorTabs.find((t) => t.key === state.activeInspectorKey) || null
+        : null;
+      if (!activeTab && state.activeInspectorKey) state.activeInspectorKey = "";
+
+      const mast = el(doc, "div", "zqs-insp-masthead");
+      const brand = el(doc, "div", "zqs-insp-brand");
+      const iconBox = el(doc, "span", "zqs-insp-icon");
+      appendSafeSvg(
+        doc,
+        iconBox,
+        [
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="15" height="15" aria-hidden="true" data-aa-no-chart-hud="true">',
+          '<rect x="1.5" y="1.5" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+          '<rect x="10.5" y="1.5" width="6" height="6" rx="1.6" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.4"/>',
+          '<rect x="1.5" y="10.5" width="6" height="6" rx="1.6" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.4"/>',
+          '<rect x="10.5" y="10.5" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+          "</svg>",
+        ].join("")
+      );
+      brand.appendChild(iconBox);
+      brand.appendChild(el(doc, "span", "zqs-insp-title", "Live Cell & Pair Inspector"));
+      mast.appendChild(brand);
+      mast.appendChild(
+        el(
+          doc,
+          "span",
+          "zqs-insp-hint-chip",
+          activeTab ? "Inspecting drill-down excerpts" : "Click any cell or tile to drill in"
+        )
+      );
+      target.appendChild(mast);
+
+      // Master Overview Tab + Dynamic Detail Sub-Tabs
+      const tabBar = el(doc, "div", "zqs-insp-tabbar");
+      const masterBtn = el(
+        doc,
+        "button",
+        "zqs-insp-tab is-summary-master" + (!activeTab ? " is-active" : "")
+      );
+      masterBtn.setAttribute("type", "button");
+      masterBtn.setAttribute("title", "Return to Top Co-Occurring Pairs & Highest-Frequency Codes overview");
+      masterBtn.appendChild(el(doc, "span", "zqs-insp-tab-glyph", "⊞"));
+      masterBtn.appendChild(el(doc, "span", "", "Overview Summary"));
+      masterBtn.addEventListener("click", () => {
+        state.activeInspectorKey = "";
+        draw();
+      });
+      tabBar.appendChild(masterBtn);
+
+      if (state.inspectorTabs.length > 0) {
+        tabBar.appendChild(el(doc, "span", "zqs-insp-tab-divider"));
+        for (const t of state.inspectorTabs) {
+          const isAct = Boolean(activeTab && activeTab.key === t.key);
+          const subWrap = el(doc, "div", "zqs-insp-subtab" + (isAct ? " is-active" : ""));
+          const pickBtn = el(doc, "button", "zqs-insp-subtab-main");
+          pickBtn.setAttribute("type", "button");
+          pickBtn.setAttribute("title", t.isSelf ? `#${t.codeA}` : `#${t.codeA} × #${t.codeB}`);
+          const swWrap = el(doc, "span", "zqs-dual-swatches");
+          const dA = el(doc, "span", "zqs-sw-dot");
+          dA.style.setProperty("--zqs-dot-c", t.colorA);
+          swWrap.appendChild(dA);
+          if (!t.isSelf) {
+            const dB = el(doc, "span", "zqs-sw-dot");
+            dB.style.setProperty("--zqs-dot-c", t.colorB);
+            swWrap.appendChild(dB);
+          }
+          pickBtn.appendChild(swWrap);
+          pickBtn.appendChild(el(doc, "span", "zqs-insp-subtab-lbl", t.label));
+          if (t.count != null) {
+            pickBtn.appendChild(el(doc, "span", "zqs-insp-subtab-cnt", String(t.count)));
+          }
+          pickBtn.addEventListener("click", () => {
+            state.activeInspectorKey = t.key;
+            draw();
+          });
+          subWrap.appendChild(pickBtn);
+
+          const xBtn = el(doc, "button", "zqs-insp-subtab-close", "×");
+          xBtn.setAttribute("type", "button");
+          xBtn.setAttribute("title", "Close sub-tab");
+          xBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const res = qdaCore.removeInspectorDetailTab(state.inspectorTabs, state.activeInspectorKey, t.key);
+            state.inspectorTabs = res.tabs;
+            state.activeInspectorKey = res.activeKey;
+            draw();
+          });
+          subWrap.appendChild(xBtn);
+          tabBar.appendChild(subWrap);
+        }
+        if (state.inspectorTabs.length >= 2) {
+          const clrAll = el(doc, "button", "zqs-insp-clear-tabs", "Clear");
+          clrAll.setAttribute("type", "button");
+          clrAll.addEventListener("click", () => {
+            state.inspectorTabs = [];
+            state.activeInspectorKey = "";
+            draw();
+          });
+          tabBar.appendChild(clrAll);
+        }
+      }
+      target.appendChild(tabBar);
+
+      if (activeTab) {
+        const a = activeTab.codeA;
+        const b = activeTab.codeB;
+        const isSelf = activeTab.isSelf;
+        const scope = (matrix && matrix.scope) || state.coocScope || "segment";
+        const matches = qdaCore.matchCooccurringSegments(state.index.segments, a, b, { scope });
+        const docCount = new Set(matches.map((s) => s.docPath)).size;
+
+        const hero = el(doc, "div", "zqs-insp-detail-hero");
+        const heroTop = el(doc, "div", "zqs-insp-detail-top");
+        const pairTokens = el(doc, "div", "zqs-insp-pair-tokens");
+
+        const tokA = el(doc, "span", "zqs-insp-code-token");
+        tokA.style.setProperty("--zqs-tok-c", activeTab.colorA);
+        const dotA = el(doc, "span", "zqs-sw-dot");
+        dotA.style.setProperty("--zqs-dot-c", activeTab.colorA);
+        tokA.append(dotA, el(doc, "span", "", `#${a}`));
+        pairTokens.appendChild(tokA);
+
+        if (!isSelf) {
+          pairTokens.appendChild(el(doc, "span", "zqs-insp-cross-sym", "×"));
+          const tokB = el(doc, "span", "zqs-insp-code-token");
+          tokB.style.setProperty("--zqs-tok-c", activeTab.colorB);
+          const dotB = el(doc, "span", "zqs-sw-dot");
+          dotB.style.setProperty("--zqs-dot-c", activeTab.colorB);
+          tokB.append(dotB, el(doc, "span", "", `#${b}`));
+          pairTokens.appendChild(tokB);
+        }
+        heroTop.appendChild(pairTokens);
+
+        const backBtn = el(doc, "button", "zqs-btn is-sm", "← Overview");
+        backBtn.setAttribute("type", "button");
+        backBtn.addEventListener("click", () => {
+          state.activeInspectorKey = "";
+          draw();
+        });
+        heroTop.appendChild(backBtn);
+        hero.appendChild(heroTop);
+
+        const telRow = el(doc, "div", "zqs-insp-telemetry-row");
+        telRow.appendChild(
+          el(doc, "span", "zqs-insp-tel-chip is-primary", `${matches.length} CODED SEGMENT${matches.length === 1 ? "" : "S"}`)
+        );
+        telRow.appendChild(
+          el(doc, "span", "zqs-insp-tel-chip", `${docCount} ${!isSelf && scope === "document" ? "CO-OCCURRING " : ""}DOC${docCount === 1 ? "" : "S"}`)
+        );
+        telRow.appendChild(el(doc, "span", "zqs-insp-tel-chip", `SCOPE: ${scope.toUpperCase()}`));
+        hero.appendChild(telRow);
+        target.appendChild(hero);
+
+        if (!matches.length) {
+          target.appendChild(
+            el(doc, "div", "zqs-banner-desc", "No matching excerpts in this scope. Switch Scope to 'Same document' above to inspect document-wide co-occurrences.")
+          );
+          return;
+        }
+
+        const list = el(doc, "div", "zqs-seg-list zqs-inspector-list");
+        for (const s of matches.slice(0, 60)) {
+          const primaryCode = (Array.isArray(s.codes) && s.codes[0]) || a;
+          const card = el(doc, "div", "zqs-seg-card");
+          card.style.borderLeftColor = resolveCodeColor(primaryCode);
+          card.appendChild(el(doc, "div", "", s.text.length > 280 ? `${s.text.slice(0, 277)}…` : s.text));
+          const foot = el(doc, "div", "zqs-seg-meta");
+          const chips = el(doc, "div", "zqs-row");
+          for (const c of (s.codes || []).slice(0, 4)) {
+            const ch = el(doc, "span", "zqs-chip");
+            const cd = el(doc, "span", "zqs-sw-dot");
+            cd.style.setProperty("--zqs-dot-c", resolveCodeColor(c));
+            ch.append(cd, el(doc, "span", "", `#${c}`));
+            chips.appendChild(ch);
+          }
+          foot.appendChild(chips);
+          const srcActs = el(doc, "div", "zqs-row");
+          appendSegmentSourceButtons(doc, srcActs, s, api);
+          foot.appendChild(srcActs);
+          card.appendChild(foot);
+          list.appendChild(card);
+        }
+        target.appendChild(list);
+        return;
+      }
+
+      // Overview Summary Master View
+      const pairSec = el(doc, "div", "zqs-insp-section");
+      const pairHead = el(doc, "div", "zqs-insp-sec-head");
+      pairHead.append(
+        el(doc, "span", "zqs-insp-sec-kicker", "TOP CO-OCCURRING PAIRS"),
+        el(doc, "span", "zqs-insp-sec-count", `${summary.totalPairs} PAIRS`),
+        el(doc, "span", "zqs-insp-sec-rule")
+      );
+      pairSec.appendChild(pairHead);
+
+      if (summary.topPairs.length > 0) {
+        const pairGrid = el(doc, "div", "zqs-pair-grid");
+        for (const p of summary.topPairs) {
+          const tile = el(doc, "button", "zqs-pair-tile");
+          tile.setAttribute("type", "button");
+          tile.setAttribute("title", `Inspect ${p.count} co-occurrence(s): #${p.codeA} × #${p.codeB}`);
+          tile.style.setProperty("--zqs-sw-a", p.colorA);
+          tile.style.setProperty("--zqs-sw-b", p.colorB);
+          tile.style.setProperty("--zqs-pair-pct", `${p.intensityPct}%`);
+
+          const topLine = el(doc, "div", "zqs-pair-tile-main");
+          const swPair = el(doc, "span", "zqs-dual-swatches");
+          const sA = el(doc, "span", "zqs-sw-dot");
+          sA.style.setProperty("--zqs-dot-c", p.colorA);
+          const sB = el(doc, "span", "zqs-sw-dot");
+          sB.style.setProperty("--zqs-dot-c", p.colorB);
+          swPair.append(sA, sB);
+          topLine.appendChild(swPair);
+
+          topLine.appendChild(
+            el(
+              doc,
+              "span",
+              "zqs-pair-tile-names",
+              `#${qdaCore.formatHeatmapCodeLabel(p.codeA, 16)} × #${qdaCore.formatHeatmapCodeLabel(p.codeB, 16)}`
+            )
+          );
+          const rightMeta = el(doc, "span", "zqs-pair-tile-right");
+          rightMeta.append(
+            el(doc, "span", "zqs-pair-tile-cnt", String(p.count)),
+            el(doc, "span", "zqs-pair-tile-chev", "▸")
+          );
+          topLine.appendChild(rightMeta);
+          tile.appendChild(topLine);
+
+          const meter = el(doc, "div", "zqs-pair-tile-meter");
+          meter.appendChild(el(doc, "div", "zqs-pair-tile-meter-fill"));
+          tile.appendChild(meter);
+          tile.addEventListener("click", () => openPairSubTab(p.codeA, p.codeB, p.count));
+          pairGrid.appendChild(tile);
+        }
+        pairSec.appendChild(pairGrid);
+      } else {
+        pairSec.appendChild(
+          el(doc, "div", "zqs-banner-desc", "No multi-code co-occurrences in this scope yet. Switch Scope to 'Same document' or click any frequency row below.")
+        );
+      }
+      target.appendChild(pairSec);
+
+      if (summary.topFreqs.length > 0) {
+        const freqSec = el(doc, "div", "zqs-insp-section");
+        const freqHead = el(doc, "div", "zqs-insp-sec-head");
+        freqHead.append(
+          el(doc, "span", "zqs-insp-sec-kicker", "HIGHEST-FREQUENCY CODES"),
+          el(doc, "span", "zqs-insp-sec-count", `${summary.totalCodes} CODES`),
+          el(doc, "span", "zqs-insp-sec-rule")
+        );
+        freqSec.appendChild(freqHead);
+
+        const bars = el(doc, "div", "zqs-inspector-bars");
+        for (const item of summary.topFreqs) {
+          const row = el(doc, "button", "zqs-inspector-bar-row");
+          row.setAttribute("type", "button");
+          row.setAttribute("title", `Inspect all ${item.count} coded segment(s) tagged #${item.code}`);
+          const lblWrap = el(doc, "span", "zqs-inspector-bar-lbl-wrap");
+          const dot = el(doc, "span", "zqs-sw-dot");
+          dot.style.setProperty("--zqs-dot-c", item.color);
+          lblWrap.append(dot, el(doc, "span", "zqs-inspector-bar-lbl", `#${item.code}`));
+          row.appendChild(lblWrap);
+
+          const track = el(doc, "div", "zqs-inspector-bar-track");
+          const fill = el(doc, "div", "zqs-inspector-bar-fill");
+          fill.style.setProperty("--zqs-bar-w", `${item.pct}%`);
+          fill.style.setProperty("--zqs-bar-c", item.color);
+          track.appendChild(fill);
+          row.appendChild(track);
+
+          row.appendChild(el(doc, "span", "zqs-inspector-bar-val", String(item.count)));
+          row.appendChild(el(doc, "span", "zqs-inspector-bar-chev", "▸"));
+          row.addEventListener("click", () => openPairSubTab(item.code, item.code, item.count));
+          bars.appendChild(row);
+        }
+        freqSec.appendChild(bars);
+        target.appendChild(freqSec);
+      }
+    };
+
+    hmHost.querySelectorAll(".qs-hm-cell").forEach((cell) => {
+      cell.addEventListener("click", () => {
+        const a = cell.getAttribute("data-code-a") || "";
+        const b = cell.getAttribute("data-code-b") || "";
+        const cnt = Number(cell.getAttribute("data-count")) || 0;
+        if (a && b) openPairSubTab(a, b, cnt);
+      });
+    });
+    draw();
+  }
 
   function renderAnalyticsTab(doc, body) {
     if (!qdaCore) return;
+    cleanupZoteroSplitter();
+    const api = getApi();
+    const zGuide = typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null;
+
     const toolbar = el(doc, "div", "zqs-toolbar-card");
     const left = el(doc, "div", "zqs-row");
-    for (const [sc, lbl] of [["segment", "Co-occurrence: Segment Level"], ["document", "Co-occurrence: Document Level"]]) {
-      const b = el(doc, "button", "zqs-btn" + (state.coocScope === sc ? " is-outline" : ""), lbl);
+    for (const [sc, lbl] of [["segment", "Same segment"], ["document", "Same document"]]) {
+      const b = el(doc, "button", "zqs-btn is-sm" + (state.coocScope === sc ? " is-outline" : ""), lbl);
       b.addEventListener("click", () => {
         state.coocScope = sc;
         render();
       });
       left.appendChild(b);
     }
+
+    for (const n of [8, 12, 16, 24]) {
+      const b = el(doc, "button", "zqs-btn is-sm" + (state.coocTopN === n ? " is-outline" : ""), `Top ${n}`);
+      b.addEventListener("click", () => {
+        state.coocTopN = n;
+        render();
+      });
+      left.appendChild(b);
+    }
+
+    for (const w of [2, 3, 4, 5, 6]) {
+      const b = el(doc, "button", "zqs-btn is-sm" + (state.satWindow === w ? " is-outline" : ""), `${w}d`);
+      b.setAttribute("title", `Flag theoretical saturation plateau after ${w} consecutive documents with 0 new codes`);
+      b.addEventListener("click", () => {
+        state.satWindow = w;
+        render();
+      });
+      left.appendChild(b);
+    }
     toolbar.appendChild(left);
 
-    const csvBtn = el(doc, "button", "zqs-btn is-primary", "📤 Export Coded Excerpts (.csv)");
+    const right = el(doc, "div", "zqs-row");
+    for (const [lid, lbl] of [["bento", "Bento Split"], ["two-col", "2-Column"], ["stacked", "Stacked"]]) {
+      const b = el(doc, "button", "zqs-btn is-sm" + (state.analyticsLayout === lid ? " is-outline" : ""), lbl);
+      b.addEventListener("click", () => {
+        state.analyticsLayout = lid;
+        render();
+      });
+      right.appendChild(b);
+    }
+
+    const resetBtn = el(doc, "button", "zqs-btn is-sm", "Reset layout");
+    resetBtn.addEventListener("click", () => {
+      state.analyticsLayout = "bento";
+      state.analyticsCardOrder = ["heatmap", "saturation", "sankey"];
+      state.analyticsSplits = { twoCol: 50, heatmap: 54, sat: 56 };
+      state.analyticsCardHeights = {};
+      state.analyticsInnerHeights = { heatmap: 0, sat: 0 };
+      render();
+    });
+    right.appendChild(resetBtn);
+
+    const csvBtn = el(doc, "button", "zqs-btn is-sm is-primary", "📤 Export Excerpts (.csv)");
     csvBtn.addEventListener("click", async () => {
-      const api = getApi();
       const rawCsv = qdaCore.exportCodedSegmentsCsv(state.index.segments);
       const safeCsv = api ? api.scrubIrbTextSync(rawCsv) : rawCsv;
-      if (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero.initZoteroFilePicker) {
-        const fp = AporiaPipelineGuideZotero.initZoteroFilePicker(window, "Export Coded Segments CSV", "save", [["CSV (*.csv)", "*.csv"]], "Qualitative_Coded_Segments.csv");
+      if (zGuide && zGuide.initZoteroFilePicker) {
+        const picked = zGuide.initZoteroFilePicker(window, "Export Coded Segments CSV", "modeSave", [["CSV (*.csv)", "*.csv"]], "Qualitative_Coded_Segments.csv");
+        const fp = picked && picked.fp ? picked.fp : picked;
         if (fp) {
+          fp.defaultString = "Qualitative_Coded_Segments.csv";
           const rv = await new Promise((r) => fp.open(r));
           if ((rv === 0 || rv === 2) && fp.file) {
             await IOUtils.writeUTF8(fp.file.path, safeCsv);
@@ -1409,27 +1823,382 @@
         }
       }
     });
-    toolbar.appendChild(csvBtn);
+    right.appendChild(csvBtn);
+    toolbar.appendChild(right);
     body.appendChild(toolbar);
 
-    const matrix = qdaCore.computeCodeCooccurrence(state.index.segments, { scope: state.coocScope });
-    const sat = qdaCore.computeSaturationCurve(state.index.segments);
+    const attachVerticalSplitter = (resizerEl, splitEl, minPct, maxPct, defaultPct, splitKey) => {
+      resizerEl.addEventListener("dblclick", () => {
+        splitEl.style.setProperty("--zqs-split-left", `${defaultPct}%`);
+        state.analyticsSplits[splitKey] = defaultPct;
+      });
+      resizerEl.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        cleanupZoteroSplitter();
+        resizerEl.classList.add("is-dragging");
+        const rect = splitEl.getBoundingClientRect();
+        let latest = state.analyticsSplits[splitKey] || defaultPct;
+        const onMove = (mEv) => {
+          const raw = ((mEv.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+          latest = Math.max(minPct, Math.min(maxPct, Math.round(raw)));
+          splitEl.style.setProperty("--zqs-split-left", `${latest}%`);
+        };
+        const teardown = () => {
+          resizerEl.classList.remove("is-dragging");
+          doc.removeEventListener("pointermove", onMove);
+          doc.removeEventListener("pointerup", teardown);
+          doc.removeEventListener("pointercancel", teardown);
+          window.removeEventListener("blur", teardown);
+          state.analyticsSplits[splitKey] = latest;
+          if (state._activeSplitterTeardown === teardown) state._activeSplitterTeardown = null;
+        };
+        state._activeSplitterTeardown = teardown;
+        doc.addEventListener("pointermove", onMove);
+        doc.addEventListener("pointerup", teardown);
+        doc.addEventListener("pointercancel", teardown);
+        window.addEventListener("blur", teardown);
+      });
+    };
 
-    const two = el(doc, "div", "zqs-two-col");
-    const hmPane = el(doc, "div", "zqs-pane");
-    hmPane.appendChild(el(doc, "div", "zqs-pane-head", "Code Co-Occurrence Heatmap"));
-    const hmBox = el(doc, "div", "zqs-svg-box");
-    appendSafeSvg(doc, hmBox, qdaCore.renderCooccurrenceHeatmapSVG(matrix, { theme: state.theme }));
-    hmPane.appendChild(hmBox);
-    two.appendChild(hmPane);
+    const applySavedHeight = (targetEl, pxVal) => {
+      const n = Number(pxVal) || 0;
+      if (n >= 140) {
+        targetEl.style.setProperty("--zqs-custom-h", `${Math.round(n)}px`);
+        targetEl.classList.add("has-custom-h");
+      } else {
+        targetEl.style.removeProperty("--zqs-custom-h");
+        targetEl.classList.remove("has-custom-h");
+      }
+    };
 
-    const satPane = el(doc, "div", "zqs-pane");
-    satPane.appendChild(el(doc, "div", "zqs-pane-head", "Theoretical Saturation Curve"));
-    const satBox = el(doc, "div", "zqs-svg-box");
-    appendSafeSvg(doc, satBox, qdaCore.renderSaturationCurveSVG(sat, { theme: state.theme }));
-    satPane.appendChild(satBox);
-    two.appendChild(satPane);
-    body.appendChild(two);
+    const attachHorizontalSplitter = (resizerEl, targetEl, minPx, maxPx, getSaved, setSaved) => {
+      applySavedHeight(targetEl, getSaved());
+      resizerEl.addEventListener("dblclick", () => {
+        applySavedHeight(targetEl, 0);
+        setSaved(0);
+      });
+      resizerEl.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        cleanupZoteroSplitter();
+        resizerEl.classList.add("is-dragging");
+        const startY = ev.clientY;
+        const startH = Math.max(minPx, Math.round(targetEl.getBoundingClientRect().height));
+        let latest = startH;
+        const onMove = (mEv) => {
+          latest = Math.max(minPx, Math.min(maxPx, Math.round(startH + (mEv.clientY - startY))));
+          applySavedHeight(targetEl, latest);
+        };
+        const teardown = () => {
+          resizerEl.classList.remove("is-dragging");
+          doc.removeEventListener("pointermove", onMove);
+          doc.removeEventListener("pointerup", teardown);
+          doc.removeEventListener("pointercancel", teardown);
+          window.removeEventListener("blur", teardown);
+          setSaved(latest);
+          if (state._activeSplitterTeardown === teardown) state._activeSplitterTeardown = null;
+        };
+        state._activeSplitterTeardown = teardown;
+        doc.addEventListener("pointermove", onMove);
+        doc.addEventListener("pointerup", teardown);
+        doc.addEventListener("pointercancel", teardown);
+        window.addEventListener("blur", teardown);
+      });
+    };
+
+    const matrix = qdaCore.computeCodeCooccurrence(state.index.segments, {
+      scope: state.coocScope,
+      topN: state.coocTopN,
+    });
+    const sat = qdaCore.computeSaturationCurve(state.index.segments, undefined, {
+      plateauWindow: state.satWindow,
+    });
+    const auditEntries = api && typeof api.getAuditTrailEntries === "function" ? api.getAuditTrailEntries() : [];
+    const sankeyModel = qdaCore.buildCodebookEvolutionSankeyModel(auditEntries, state.index.codeTree);
+    const curLayout = state.analyticsLayout || "bento";
+
+    const appendZoteroChartControls = (hostRow, spec, getStageEl) => {
+      const lbBtn = el(doc, "button", "zqs-btn is-sm", "⤢ Lightbox");
+      lbBtn.setAttribute("title", `Pop out ${spec.title} in interactive full-screen Lightbox`);
+      lbBtn.addEventListener("click", () => {
+        if (zGuide && typeof zGuide.openZoteroChartLightbox === "function") {
+          zGuide.openZoteroChartLightbox(doc, {
+            title: spec.title,
+            fileNameBase: spec.fileNameBase,
+            stageId: "l15",
+            collection: "Qualitative Studio",
+            getSvgForTheme: spec.getSvgForTheme,
+            sourceEl: getStageEl(),
+          });
+        }
+      });
+      hostRow.appendChild(lbBtn);
+
+      const svgBtn = el(doc, "button", "zqs-btn is-sm" + (spec.primaryExport ? " is-primary" : ""), spec.exportLabel || "💾 .svg");
+      svgBtn.addEventListener("click", () => {
+        const curSvg = spec.getSvgForTheme(state.theme, { fullLabels: true });
+        void saveZoteroStudioSvgExport(doc, curSvg, `${spec.fileNameBase}.svg`);
+      });
+      hostRow.appendChild(svgBtn);
+
+      const kitBtn = el(doc, "button", "zqs-btn is-sm zqs-share-btn", "🎁 + Share Kit");
+      kitBtn.addEventListener("click", () => {
+        if (zGuide && typeof zGuide.stageZoteroShareKitAssets === "function") {
+          const curSvg = spec.getSvgForTheme(state.theme, { fullLabels: true });
+          zGuide.stageZoteroShareKitAssets(window, [
+            {
+              id: `zqs-chart::${spec.fileNameBase}`,
+              title: spec.title,
+              fileName: `${spec.fileNameBase}.svg`,
+              ext: ".svg",
+              stageId: "l15",
+              collection: "Qualitative Studio",
+              content: curSvg,
+            },
+          ]);
+          setStatus(`Staged ${spec.title} (.svg) in Universal Share Kit Cart.`, false);
+          render();
+        }
+      });
+      hostRow.appendChild(kitBtn);
+    };
+
+    const buildCard = (host, cardId) => {
+      const pane = el(doc, "div", "zqs-pane zqs-analytics-card");
+
+      if (cardId === "heatmap") {
+        const hmSpec = {
+          title: "Code Co-Occurrence Heatmap",
+          fileNameBase: "code-cooccurrence-heatmap",
+          stageId: "l15",
+          collection: "Qualitative Studio",
+          getSvgForTheme: (th, o) =>
+            qdaCore.renderCooccurrenceHeatmapSVG(matrix, {
+              theme: th,
+              fullLabels: Boolean(o && o.fullLabels),
+            }),
+        };
+        let hmBox = null;
+        const head = el(doc, "div", "zqs-pane-head");
+        const titleGrp = el(doc, "div", "zqs-row");
+        titleGrp.append(
+          el(doc, "span", "", "Code Co-Occurrence Heatmap"),
+          el(doc, "span", "zqs-chip", `${matrix.codes.length} codes · max ${matrix.maxCount || 0}`)
+        );
+        head.appendChild(titleGrp);
+        const headActs = el(doc, "div", "zqs-row");
+        appendZoteroChartControls(headActs, hmSpec, () => hmBox);
+        head.appendChild(headActs);
+        pane.appendChild(head);
+
+        if (curLayout === "bento") {
+          const split = el(doc, "div", "zqs-analytics-split");
+          split.style.setProperty("--zqs-split-left", `${state.analyticsSplits.heatmap || 54}%`);
+          hmBox = el(doc, "div", "zqs-svg-box");
+          appendSafeSvg(doc, hmBox, qdaCore.renderCooccurrenceHeatmapSVG(matrix, { theme: state.theme }));
+          if (zGuide && zGuide.enhanceZoteroChartStage) zGuide.enhanceZoteroChartStage(doc, hmBox, hmSpec);
+
+          const vRes = el(doc, "div", "zqs-v-resizer");
+          vRes.setAttribute("title", "Drag to resize Heatmap / Pair Inspector (double-click to reset)");
+          attachVerticalSplitter(vRes, split, 32, 72, 54, "heatmap");
+
+          const inspPane = el(doc, "div", "zqs-inspector-pane");
+          renderZoteroHeatmapInspector(doc, inspPane, hmBox, matrix);
+          split.append(hmBox, vRes, inspPane);
+          pane.appendChild(split);
+        } else {
+          hmBox = el(doc, "div", "zqs-svg-box zqs-inner-resizable");
+          appendSafeSvg(doc, hmBox, qdaCore.renderCooccurrenceHeatmapSVG(matrix, { theme: state.theme }));
+          if (zGuide && zGuide.enhanceZoteroChartStage) zGuide.enhanceZoteroChartStage(doc, hmBox, hmSpec);
+          pane.appendChild(hmBox);
+
+          const innerHRes = el(doc, "div", "zqs-h-resizer is-inner");
+          innerHRes.setAttribute("title", "Drag to resize Heatmap height above Pair Inspector (double-click to reset)");
+          attachHorizontalSplitter(
+            innerHRes,
+            hmBox,
+            180,
+            1100,
+            () => state.analyticsInnerHeights.heatmap || 0,
+            (v) => { state.analyticsInnerHeights.heatmap = v; }
+          );
+          pane.appendChild(innerHRes);
+
+          const inspPane = el(doc, "div", "zqs-inspector-pane");
+          renderZoteroHeatmapInspector(doc, inspPane, hmBox, matrix);
+          pane.appendChild(inspPane);
+        }
+        host.appendChild(pane);
+        return pane;
+      }
+
+      if (cardId === "saturation") {
+        const satSpec = {
+          title: "Theoretical Saturation Curve",
+          fileNameBase: "theoretical-saturation-curve",
+          stageId: "l15",
+          collection: "Qualitative Studio",
+          getSvgForTheme: (th) => qdaCore.renderSaturationCurveSVG(sat, { theme: th }),
+        };
+        let satBox = null;
+        const head = el(doc, "div", "zqs-pane-head");
+        const titleGrp = el(doc, "div", "zqs-row");
+        titleGrp.append(
+          el(doc, "span", "", "Theoretical Saturation Curve"),
+          el(
+            doc,
+            "span",
+            "zqs-chip " + (sat.plateauReached ? "is-emerald" : "is-amber"),
+            sat.plateauReached
+              ? `Plateau reached @ doc #${sat.plateauAtDocIndex}`
+              : `Active discovery (${sat.totalUniqueCodes} codes · ${sat.totalDocuments} docs)`
+          )
+        );
+        head.appendChild(titleGrp);
+        const headActs = el(doc, "div", "zqs-row");
+        appendZoteroChartControls(headActs, satSpec, () => satBox);
+        head.appendChild(headActs);
+        pane.appendChild(head);
+
+        const buildSatTable = () => {
+          const wrap = el(doc, "div", "zqs-sat-table-wrap");
+          if (!sat.points || !sat.points.length) {
+            wrap.appendChild(el(doc, "div", "zqs-banner-desc", "Code excerpts across items to populate per-document novelty metrics."));
+            return wrap;
+          }
+          const tbl = el(doc, "table", "zqs-sat-table");
+          const thead = el(doc, "thead");
+          const trh = el(doc, "tr");
+          for (const hTxt of ["#", "Source Note / Item", "New", "Cum.", "Novelty"]) {
+            trh.appendChild(el(doc, "th", "", hTxt));
+          }
+          thead.appendChild(trh);
+          tbl.appendChild(thead);
+          const tb = el(doc, "tbody");
+          for (const p of sat.points.slice(0, 60)) {
+            const tr = el(doc, "tr");
+            tr.appendChild(el(doc, "td", "", String(p.docIndex)));
+            tr.appendChild(el(doc, "td", "zqs-sat-doc-cell", p.docTitle));
+            tr.appendChild(el(doc, "td", "", String(p.newCodesCount)));
+            tr.appendChild(el(doc, "td", "", String(p.cumulativeUniqueCodes)));
+            tr.appendChild(el(doc, "td", "", `${Math.round(p.noveltyRate * 100)}%`));
+            tb.appendChild(tr);
+          }
+          tbl.appendChild(tb);
+          wrap.appendChild(tbl);
+          return wrap;
+        };
+
+        if (curLayout === "bento") {
+          const split = el(doc, "div", "zqs-analytics-split");
+          split.style.setProperty("--zqs-split-left", `${state.analyticsSplits.sat || 56}%`);
+          satBox = el(doc, "div", "zqs-svg-box");
+          appendSafeSvg(doc, satBox, qdaCore.renderSaturationCurveSVG(sat, { theme: state.theme }));
+          if (zGuide && zGuide.enhanceZoteroChartStage) zGuide.enhanceZoteroChartStage(doc, satBox, satSpec);
+
+          const vRes = el(doc, "div", "zqs-v-resizer");
+          vRes.setAttribute("title", "Drag to resize Saturation Curve / Novelty Table (double-click to reset)");
+          attachVerticalSplitter(vRes, split, 35, 72, 56, "sat");
+
+          split.append(satBox, vRes, buildSatTable());
+          pane.appendChild(split);
+        } else {
+          satBox = el(doc, "div", "zqs-svg-box zqs-inner-resizable");
+          appendSafeSvg(doc, satBox, qdaCore.renderSaturationCurveSVG(sat, { theme: state.theme }));
+          if (zGuide && zGuide.enhanceZoteroChartStage) zGuide.enhanceZoteroChartStage(doc, satBox, satSpec);
+          pane.appendChild(satBox);
+
+          const innerHRes = el(doc, "div", "zqs-h-resizer is-inner");
+          attachHorizontalSplitter(
+            innerHRes,
+            satBox,
+            160,
+            900,
+            () => state.analyticsInnerHeights.sat || 0,
+            (v) => { state.analyticsInnerHeights.sat = v; }
+          );
+          pane.appendChild(innerHRes);
+          pane.appendChild(buildSatTable());
+        }
+        host.appendChild(pane);
+        return pane;
+      }
+
+      // Sankey Card
+      const sankeySpec = {
+        title: "Codebook Evolution Sankey — Lincoln & Guba Dependability Audit Trail",
+        fileNameBase: "codebook-evolution-sankey",
+        stageId: "l15",
+        collection: "Qualitative Studio",
+        exportLabel: "Export Sankey (.svg)",
+        primaryExport: true,
+        getSvgForTheme: (th) => qdaCore.renderCodebookEvolutionSankeySVG(sankeyModel, { theme: th }),
+      };
+      let sankeyBox = null;
+      const head = el(doc, "div", "zqs-pane-head");
+      head.appendChild(el(doc, "span", "", "Lincoln & Guba Reflexive Audit Trail & Codebook Evolution Sankey"));
+      const headActs = el(doc, "div", "zqs-row");
+      appendZoteroChartControls(headActs, sankeySpec, () => sankeyBox);
+      head.appendChild(headActs);
+      pane.appendChild(head);
+
+      sankeyBox = el(doc, "div", "zqs-svg-box");
+      appendSafeSvg(doc, sankeyBox, qdaCore.renderCodebookEvolutionSankeySVG(sankeyModel, { theme: state.theme }));
+      if (zGuide && zGuide.enhanceZoteroChartStage) zGuide.enhanceZoteroChartStage(doc, sankeyBox, sankeySpec);
+      pane.appendChild(sankeyBox);
+      host.appendChild(pane);
+      return pane;
+    };
+
+    const deck = el(doc, "div", "zqs-analytics-deck");
+    const cardOrder = state.analyticsCardOrder || ["heatmap", "saturation", "sankey"];
+    const mountWithHResizer = (host, cid) => {
+      const cardEl = buildCard(host, cid);
+      const hRes = el(doc, "div", "zqs-h-resizer");
+      hRes.setAttribute("title", "Drag to resize card height vertically (double-click to restore auto height)");
+      attachHorizontalSplitter(
+        hRes,
+        cardEl,
+        220,
+        1400,
+        () => state.analyticsCardHeights[cid] || 0,
+        (v) => {
+          if (v > 0) state.analyticsCardHeights[cid] = v;
+          else delete state.analyticsCardHeights[cid];
+        }
+      );
+      host.appendChild(hRes);
+    };
+
+    if (curLayout === "two-col") {
+      const topRow = el(doc, "div", "zqs-analytics-split zqs-two-col-row");
+      topRow.style.setProperty("--zqs-split-left", `${state.analyticsSplits.twoCol || 50}%`);
+      const colL = el(doc, "div", "zqs-analytics-col");
+      buildCard(colL, cardOrder[0]);
+      const vRes = el(doc, "div", "zqs-v-resizer");
+      attachVerticalSplitter(vRes, topRow, 28, 72, 50, "twoCol");
+      const colR = el(doc, "div", "zqs-analytics-col");
+      buildCard(colR, cardOrder[1]);
+      topRow.append(colL, vRes, colR);
+      deck.appendChild(topRow);
+
+      const rowHRes = el(doc, "div", "zqs-h-resizer");
+      attachHorizontalSplitter(
+        rowHRes,
+        topRow,
+        240,
+        1400,
+        () => state.analyticsCardHeights.topRow || 0,
+        (v) => {
+          if (v > 0) state.analyticsCardHeights.topRow = v;
+          else delete state.analyticsCardHeights.topRow;
+        }
+      );
+      deck.appendChild(rowHRes);
+      if (cardOrder[2]) mountWithHResizer(deck, cardOrder[2]);
+    } else {
+      for (const cid of cardOrder) mountWithHResizer(deck, cid);
+    }
+    body.appendChild(deck);
   }
 
   // ── Tab 5: Triangulation (`Send to Evidence Loom`) ────────────────────────

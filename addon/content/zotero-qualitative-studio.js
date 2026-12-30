@@ -8,7 +8,7 @@
 
   const PREF_PREFIX = "extensions.zotero.qualitative-studio.";
   const PLUGIN_ID = "zotero-qualitative-studio";
-  const DEFAULT_VERSION = "1.0.2";
+  const DEFAULT_VERSION = "1.0.3";
   const MENU_CLASS = "zqs-injected-menu";
   const IRB_LOCAL_FILENAME = "aporia-irb-shield-local-only.json";
 

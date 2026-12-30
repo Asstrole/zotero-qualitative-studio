@@ -1564,6 +1564,142 @@
     };
   }
 
+  function formatHeatmapCodeLabel(rawCode, maxChars) {
+    const s = String(rawCode || "");
+    const limit = Math.max(12, Number(maxChars) || 25);
+    if (s.length <= limit) return s;
+    if (s.includes("/")) {
+      const segs = s.split("/").filter(Boolean);
+      if (segs.length >= 2) {
+        const root = segs[0];
+        const leaf = segs[segs.length - 1];
+        if (segs.length >= 3) {
+          const midFull = `${root}/…/${leaf}`;
+          if (midFull.length <= limit) return midFull;
+        }
+        const maxLeaf = Math.max(6, limit - 6);
+        const leafKeep = leaf.length <= maxLeaf ? leaf : `${leaf.slice(0, maxLeaf - 1)}…`;
+        const rem = limit - leafKeep.length - 2;
+        if (rem >= 3) {
+          return `${root.slice(0, Math.min(root.length, rem))}…/${leafKeep}`;
+        }
+        return `…/${leafKeep}`;
+      }
+    }
+    return `${s.slice(0, limit - 1)}…`;
+  }
+
+  function makeInspectorPairKey(codeA, codeB) {
+    const a = normalizeCodePath(codeA) || String(codeA || "").trim();
+    const b = normalizeCodePath(codeB) || String(codeB || "").trim();
+    if (!a) return "";
+    if (!b || a === b) return `self::${a}`;
+    return a < b ? `pair::${a}::${b}` : `pair::${b}::${a}`;
+  }
+
+  function summarizeMatrixInspectorModel(matrix, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const limitPairs = Math.max(1, Number(o.limitPairs) || 12);
+    const limitFreqs = Math.max(1, Number(o.limitFreqs) || 10);
+    const resolveColor = typeof o.resolveColor === "function" ? o.resolveColor : deterministicColor;
+    const codes = matrix && Array.isArray(matrix.codes) ? matrix.codes : [];
+    const counts = matrix && Array.isArray(matrix.counts) ? matrix.counts : [];
+    const pairs = matrix && Array.isArray(matrix.pairs) ? matrix.pairs : [];
+    const maxPairCount = Math.max(1, pairs.reduce((mx, p) => Math.max(mx, Number(p && p.count) || 0), 0));
+
+    const topPairs = pairs.slice(0, limitPairs).map((p) => {
+      const cnt = Math.max(0, Number(p.count) || 0);
+      return {
+        key: makeInspectorPairKey(p.codeA, p.codeB),
+        codeA: p.codeA,
+        codeB: p.codeB,
+        count: cnt,
+        intensityPct: Math.max(10, Math.min(100, Math.round((cnt / maxPairCount) * 100))),
+        colorA: resolveColor(p.codeA),
+        colorB: resolveColor(p.codeB),
+        isSelf: p.codeA === p.codeB,
+      };
+    });
+
+    const diag = codes
+      .map((c, idx) => ({
+        code: c,
+        count: Math.max(0, Number(counts[idx] && counts[idx][idx]) || 0),
+      }))
+      .filter((d) => d.count > 0)
+      .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+    const maxFreqCount = Math.max(1, diag[0] ? diag[0].count : 1);
+    const topFreqs = diag.slice(0, limitFreqs).map((d) => ({
+      key: makeInspectorPairKey(d.code, d.code),
+      code: d.code,
+      count: d.count,
+      pct: Math.max(6, Math.min(100, Math.round((d.count / maxFreqCount) * 100))),
+      color: resolveColor(d.code),
+    }));
+
+    return {
+      totalPairs: pairs.length,
+      totalCodes: diag.length,
+      maxPairCount,
+      maxFreqCount,
+      topPairs,
+      topFreqs,
+    };
+  }
+
+  function upsertInspectorDetailTab(existingTabs, pairSpec, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const maxTabs = Math.max(2, Math.min(10, Number(o.maxTabs) || 6));
+    const resolveColor = typeof o.resolveColor === "function" ? o.resolveColor : deterministicColor;
+    const list = Array.isArray(existingTabs) ? existingTabs.filter((t) => t && t.key) : [];
+    if (!pairSpec || !pairSpec.codeA) {
+      return { tabs: list, activeKey: "", activeTab: null };
+    }
+    const codeA = String(pairSpec.codeA).trim();
+    const codeB = String(pairSpec.codeB || pairSpec.codeA).trim();
+    const isSelf = codeA === codeB;
+    const key = makeInspectorPairKey(codeA, codeB);
+    const entry = {
+      key,
+      codeA,
+      codeB,
+      isSelf,
+      count: pairSpec.count != null ? Math.max(0, Number(pairSpec.count) || 0) : null,
+      colorA: resolveColor(codeA),
+      colorB: resolveColor(codeB),
+      label: isSelf ? `#${formatHeatmapCodeLabel(codeA, 22)}` : `#${formatHeatmapCodeLabel(codeA, 15)} × #${formatHeatmapCodeLabel(codeB, 15)}`,
+    };
+    const idx = list.findIndex((t) => t.key === key);
+    let next;
+    if (idx >= 0) {
+      next = list.slice();
+      next[idx] = Object.assign({}, next[idx], entry, {
+        count: entry.count != null ? entry.count : next[idx].count,
+      });
+      return { tabs: next, activeKey: key, activeTab: next[idx] };
+    }
+    next = [...list, entry];
+    if (next.length > maxTabs) {
+      next = next.slice(next.length - maxTabs);
+    }
+    return { tabs: next, activeKey: key, activeTab: entry };
+  }
+
+  function removeInspectorDetailTab(existingTabs, activeKey, keyToRemove) {
+    const list = Array.isArray(existingTabs) ? existingTabs.filter((t) => t && t.key) : [];
+    const idx = list.findIndex((t) => t.key === keyToRemove);
+    if (idx < 0) {
+      const cur = list.find((t) => t.key === activeKey) || null;
+      return { tabs: list, activeKey: cur ? cur.key : "", activeTab: cur };
+    }
+    const next = list.filter((t) => t.key !== keyToRemove);
+    if (activeKey !== keyToRemove) {
+      const cur = next.find((t) => t.key === activeKey) || null;
+      return { tabs: next, activeKey: cur ? cur.key : "", activeTab: cur };
+    }
+    return { tabs: next, activeKey: "", activeTab: null };
+  }
+
   function renderCooccurrenceHeatmapSVG(matrix, opts) {
     const options = opts && typeof opts === "object" ? opts : {};
     const isLight = options.theme === "light";
@@ -1585,10 +1721,22 @@
       ].join("");
     }
 
+    const maxLabelChars = Number(options.maxLabelChars) > 10
+      ? Math.round(Number(options.maxLabelChars))
+      : (options.fullLabels ? 44 : 25);
+    const renderedLabels = codes.map((c) => formatHeatmapCodeLabel(c, maxLabelChars));
+    const maxLblLen = renderedLabels.reduce((mx, l) => Math.max(mx, l.length), 8);
+
     const cell = n > 12 ? 26 : 32;
-    const labelLeft = 148;
-    const labelTop = 112;
-    const width = Math.max(460, labelLeft + n * cell + 92);
+    const labelLeft = Math.max(148, Math.min(options.fullLabels ? 312 : 208, Math.round(maxLblLen * 6.35) + 22));
+    const labelTop = Math.max(112, Math.min(options.fullLabels ? 236 : 158, Math.round(maxLblLen * 4.65) + 24));
+    let maxHeaderRight = 0;
+    for (let k = 0; k < n; k++) {
+      const colCx = labelLeft + k * cell + cell / 2;
+      const proj = Math.round(renderedLabels[k].length * 5.2) + 26;
+      if (colCx + proj > maxHeaderRight) maxHeaderRight = colCx + proj;
+    }
+    const width = Math.max(460, labelLeft + n * cell + 36, maxHeaderRight);
     const height = labelTop + n * cell + 38;
     const maxVal = Math.max(1, matrix.maxCount || 1);
 
@@ -1597,14 +1745,15 @@
       `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="10" fill="${bg}" stroke="${border}"/>`,
     ];
 
-    const shortLabel = (s) => (s.length > 18 ? `${s.slice(0, 17)}…` : s);
-
     for (let i = 0; i < n; i++) {
       const cy = labelTop + i * cell + cell / 2 + 4;
       const cx = labelLeft + i * cell + cell / 2;
+      const diagTotal = (matrix.counts && matrix.counts[i] && matrix.counts[i][i]) || 0;
+      const fullTip = `#${escapeXml(codes[i])} (${diagTotal} total)`;
+      const shortTxt = escapeXml(renderedLabels[i]);
       parts.push(
-        `<text x="${labelLeft - 8}" y="${cy}" text-anchor="end" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="10.5">${escapeXml(shortLabel(codes[i]))}</text>`,
-        `<text x="${cx}" y="${labelTop - 8}" text-anchor="start" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="10.5" transform="rotate(-40 ${cx} ${labelTop - 8})">${escapeXml(shortLabel(codes[i]))}</text>`
+        `<text x="${labelLeft - 8}" y="${cy}" text-anchor="end" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="10.5"><title>${fullTip}</title>${shortTxt}</text>`,
+        `<text x="${cx}" y="${labelTop - 8}" text-anchor="start" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="10.5" transform="rotate(-40 ${cx} ${labelTop - 8})"><title>${fullTip}</title>${shortTxt}</text>`
       );
 
       for (let j = 0; j < n; j++) {
@@ -1629,8 +1778,11 @@
           }
         }
 
+        const cellTip = isDiag
+          ? `#${escapeXml(codes[i])} — total frequency: ${val}`
+          : `#${escapeXml(codes[i])} × #${escapeXml(codes[j])} — ${val} co-occurrence(s)`;
         parts.push(
-          `<rect class="qs-hm-cell" x="${x + 1}" y="${y + 1}" width="${cell - 2}" height="${cell - 2}" rx="4" fill="${fill}" stroke="${border}" stroke-opacity="0.55" data-code-a="${escapeXml(codes[i])}" data-code-b="${escapeXml(codes[j])}" data-count="${val}"/>`
+          `<rect class="qs-hm-cell" x="${x + 1}" y="${y + 1}" width="${cell - 2}" height="${cell - 2}" rx="4" fill="${fill}" stroke="${border}" stroke-opacity="0.55" data-code-a="${escapeXml(codes[i])}" data-code-b="${escapeXml(codes[j])}" data-count="${val}"><title>${cellTip}</title></rect>`
         );
         if (val > 0) {
           parts.push(
@@ -2057,7 +2209,7 @@
   function renderCodebookEvolutionSankeySVG(model, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const isLight = o.theme === "light";
-    const W = Number(o.width) > 400 ? Math.round(Number(o.width)) : 1080;
+    const W = Number(o.width) > 400 ? Math.round(Number(o.width)) : 920;
     const bg = isLight ? "#f8fafc" : "#070b14";
     const panel = isLight ? "#ffffff" : "#111827";
     const stroke = isLight ? "#cbd5e1" : "#24324a";
@@ -2065,18 +2217,29 @@
     const muted = isLight ? "#475569" : "#94a3b8";
 
     const m = model && typeof model === "object" ? model : { cycle1: [], cycle2: [], cycle3: [], flows12: [], flows23: [], auditEntryCount: 0 };
-    const topY = 72;
+    const topY = 76;
     const padBottom = 26;
     const gap = 10;
-    const minNodeH = 22;
+    const minNodeH = 25;
     const nodeW = 16;
-    const colX = [28, Math.round(W * 0.37), Math.round(W * 0.72)];
+    const leftPad = 26;
+    const rightPad = 26;
+    const c3List = Array.isArray(m.cycle3) ? m.cycle3 : [];
+    const c3MaxChars = c3List.reduce((mx, n) => {
+      const lblLen = Math.min(32, String((n && n.label) || "").length);
+      const wtLen = String((n && n.weight) || 0).length;
+      return Math.max(mx, lblLen + wtLen + 3);
+    }, 15);
+    const rightLabelReserve = Math.max(152, Math.min(276, Math.round(c3MaxChars * 7.8) + 14));
+    const c3X = Math.max(Math.round(W * 0.6), W - rightPad - nodeW - rightLabelReserve);
+    const c2X = Math.round(leftPad + (c3X - leftPad) * 0.485);
+    const colX = [leftPad, c2X, c3X];
 
     // Compute exact column heights first so ZERO bottom nodes ever clip
     const measureColHeight = (nodes, targetUsable) => {
       if (!nodes.length) return 0;
       const totalW = nodes.reduce((s, n) => s + Math.max(1, n.weight), 0) || 1;
-      const baseUsable = Math.max(120, targetUsable - gap * Math.max(0, nodes.length - 1));
+      const baseUsable = Math.max(130, targetUsable - gap * Math.max(0, nodes.length - 1));
       let sumH = 0;
       for (let i = 0; i < nodes.length; i++) {
         const h = Math.max(minNodeH, Math.round((Math.max(1, nodes[i].weight) / totalW) * baseUsable));
@@ -2085,21 +2248,21 @@
       return sumH;
     };
 
-    const desiredPlotH = Number(o.height) > 220 ? Math.round(Number(o.height)) - topY - padBottom : 280;
+    const desiredPlotH = Number(o.height) > 220 ? Math.round(Number(o.height)) - topY - padBottom : 300;
     const maxColH = Math.max(
       desiredPlotH,
       measureColHeight(m.cycle1 || [], desiredPlotH),
       measureColHeight(m.cycle2 || [], desiredPlotH),
       measureColHeight(m.cycle3 || [], desiredPlotH)
     );
-    const H = Math.max(360, topY + maxColH + padBottom);
+    const H = Math.max(368, topY + maxColH + padBottom);
     const availH = H - topY - padBottom;
 
     const layoutCol = (nodes, x) => {
       const out = new Map();
       if (!nodes.length) return out;
       const totalW = nodes.reduce((s, n) => s + Math.max(1, n.weight), 0) || 1;
-      const baseUsable = Math.max(120, desiredPlotH - gap * Math.max(0, nodes.length - 1));
+      const baseUsable = Math.max(130, desiredPlotH - gap * Math.max(0, nodes.length - 1));
       const rawHeights = nodes.map((n) => Math.max(minNodeH, Math.round((Math.max(1, n.weight) / totalW) * baseUsable)));
       const totalUsed = rawHeights.reduce((s, h) => s + h, 0) + gap * Math.max(0, nodes.length - 1);
       // Vertically center shorter columns inside availH for clean symmetry
@@ -2120,8 +2283,8 @@
     const parts = [
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Codebook Evolution Sankey Diagram (Lincoln and Guba Dependability Audit Trail)">`,
       `<rect width="${W}" height="${H}" rx="12" fill="${bg}" stroke="${stroke}" stroke-width="1.2"/>`,
-      `<text x="24" y="28" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">Codebook Evolution Sankey — Lincoln &amp; Guba Dependability Audit Trail</text>`,
-      `<text x="24" y="46" fill="${muted}" font-family="ui-monospace, monospace" font-size="10.5">Cycle 1 Open Codes (${(m.cycle1 || []).length}) -&gt; Cycle 2 Axial Categories (${(m.cycle2 || []).length}) -&gt; Cycle 3 Final Themes (${(m.cycle3 || []).length}) · ${m.auditEntryCount || 0} logged transitions</text>`,
+      `<text x="26" y="29" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="15.5" font-weight="750">Codebook Evolution Sankey — Lincoln &amp; Guba Dependability Audit Trail</text>`,
+      `<text x="26" y="48" fill="${muted}" font-family="ui-monospace, monospace" font-size="11.5">Cycle 1 Open Codes (${(m.cycle1 || []).length}) -&gt; Cycle 2 Axial Categories (${(m.cycle2 || []).length}) -&gt; Cycle 3 Final Themes (${(m.cycle3 || []).length}) · ${m.auditEntryCount || 0} logged transitions</text>`,
     ];
 
     const colHeaders = [
@@ -2130,7 +2293,7 @@
       { x: colX[2], t: "CYCLE 3 · FINAL THEMES" },
     ];
     for (const ch of colHeaders) {
-      parts.push(`<text x="${ch.x}" y="62" fill="${muted}" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700">${escapeXml(ch.t)}</text>`);
+      parts.push(`<text x="${ch.x}" y="65" fill="${muted}" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" letter-spacing="0.03em">${escapeXml(ch.t)}</text>`);
     }
 
     const drawFlows = (flows, srcMap, dstMap) => {
@@ -2147,7 +2310,7 @@
         const x2 = b.x;
         const mx = Math.round((x1 + x2) / 2);
         parts.push(
-          `<path d="M ${x1} ${y1.toFixed(1)} C ${mx} ${y1.toFixed(1)}, ${mx} ${y2.toFixed(1)}, ${x2} ${y2.toFixed(1)}" fill="none" stroke="${a.color}" stroke-opacity="0.34" stroke-width="${thick.toFixed(1)}"/>`
+          `<path d="M ${x1} ${y1.toFixed(1)} C ${mx} ${y1.toFixed(1)}, ${mx} ${y2.toFixed(1)}, ${x2} ${y2.toFixed(1)}" fill="none" stroke="${a.color}" stroke-opacity="0.36" stroke-width="${thick.toFixed(1)}"/>`
         );
       }
     };
@@ -2156,13 +2319,14 @@
 
     const drawNodes = (map, labelSide) => {
       for (const n of map.values()) {
-        parts.push(`<rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="4" fill="${n.color}" stroke="${panel}" stroke-width="1"/>`);
-        const lbl = n.label.length > 32 ? n.label.slice(0, 31) + "…" : n.label;
-        const tx = labelSide === "right" ? n.x + nodeW + 8 : n.x - 8;
+        const fullNodeTip = `${escapeXml(n.label)} (${n.weight} coded segment${n.weight === 1 ? "" : "s"})`;
+        parts.push(`<rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="4" fill="${n.color}" stroke="${panel}" stroke-width="1"><title>${fullNodeTip}</title></rect>`);
+        const lbl = n.label.length > 32 ? formatHeatmapCodeLabel(n.label, 32) : n.label;
+        const tx = labelSide === "right" ? n.x + nodeW + 9 : n.x - 9;
         const anchor = labelSide === "right" ? "start" : "end";
-        const ty = n.y + Math.round(n.h / 2) + 4;
+        const ty = n.y + Math.round(n.h / 2) + 4.5;
         parts.push(
-          `<text x="${tx}" y="${ty}" text-anchor="${anchor}" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600">${escapeXml(lbl)} (${n.weight})</text>`
+          `<text x="${tx}" y="${ty}" text-anchor="${anchor}" fill="${fg}" font-family="Inter, system-ui, sans-serif" font-size="12.8" font-weight="650"><title>${fullNodeTip}</title>${escapeXml(lbl)} (${n.weight})</text>`
         );
       }
     };
@@ -2510,6 +2674,11 @@
     buildAnalyticalMemoMarkdown,
     computeCodeCooccurrence,
     matchCooccurringSegments,
+    formatHeatmapCodeLabel,
+    makeInspectorPairKey,
+    summarizeMatrixInspectorModel,
+    upsertInspectorDetailTab,
+    removeInspectorDetailTab,
     computeSlotDistribution,
     computeQualitativeChronicleMetrics,
     renderCooccurrenceHeatmapSVG,

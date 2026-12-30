@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.3] - 2026-12-30
+
+- Achieved 1:1 Matrix & Saturation parity with Bento Split / 2-Column / Stacked layouts, draggable vertical & horizontal splitters, tabbed Live Cell & Pair Inspector with dual-swatch pair tiles, full-width Codebook Evolution Sankey, disambiguated heatmap labels, inline pan/zoom HUD, and Pop-Out Chart Lightbox.
+
 ## [1.0.2] - 2026-12-29
 
 - Recessed Avionics header telemetry bezel, UMD core bindings, deep .qdpx IRB scrubbing, memo tag parsing, and compact header wrap.
