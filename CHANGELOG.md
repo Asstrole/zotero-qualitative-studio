@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.5] - 2026-12-31
+
+- Shared Zotero Dual-Open pop-out cluster infrastructure, 12-workspace L3 Synthesis Matrix Suite Menu integration, and harmonized 2-Mode Atelier Cart & 6-Bay Studio bay cards.
+
 ## [1.0.4] - 2026-12-30
 
 - Zero-argument live .qdc codebook auto-harvest for 6-Bay Package Builder, live Dark/Light bindZoteroThemeWatcher repainting, letter/digit/camelCase IRB Shield scrubbing, and Zotero 7-11 Chart Lightbox Escape & FilePicker saves.

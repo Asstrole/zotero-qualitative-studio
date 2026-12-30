@@ -25,7 +25,7 @@ async function startup({ id, version, rootURI }, reason) {
     ["locale", "qualitative-studio", "en-US", rootURI + "locale/en-US/"],
   ]);
 
-  const verQ = `?v=${encodeURIComponent(version || "1.0.4")}`;
+  const verQ = `?v=${encodeURIComponent(version || "1.0.5")}`;
   const isUriLoadError = (err) => {
     if (!err) return false;
     const name = String(err.name || "");
@@ -93,7 +93,7 @@ async function startup({ id, version, rootURI }, reason) {
     const ctx = {
       rootURI,
       addonID: id,
-      addonVersion: version || "1.0.4",
+      addonVersion: version || "1.0.5",
       QdaCore: qdaCoreCtx.module.exports,
       TranscriptCore: trCoreCtx.module.exports,
       QdpxCore: qdpxCoreCtx.module.exports,
