@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Qualitative Studio",
-  "version": "1.0.1",
-  "description": "Hierarchical CAQDAS codebook tree, dry-run code refactoring, waveform-synced media & transcript coding, Empirical × Literature Triangulation, local IRB Pseudonym Shield, and offline REFI-QDA (.qdpx / .qdc) exchange for Zotero 7–11.",
+  "version": "1.0.2",
+  "description": "Hierarchical CAQDAS codebook tree, dry-run code refactoring, waveform-synced media & transcript coding, Empirical \u00d7 Literature Triangulation, local IRB Pseudonym Shield, and offline REFI-QDA (.qdpx / .qdc) exchange for Zotero 7\u201311.",
   "homepage_url": "https://github.com/Asstrole/zotero-qualitative-studio",
   "author": "Asstrole",
   "icons": {
