@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.4] - 2026-12-30
+
+- Zero-argument live .qdc codebook auto-harvest for 6-Bay Package Builder, live Dark/Light bindZoteroThemeWatcher repainting, letter/digit/camelCase IRB Shield scrubbing, and Zotero 7-11 Chart Lightbox Escape & FilePicker saves.
+
 ## [1.0.3] - 2026-12-30
 
 - Achieved 1:1 Matrix & Saturation parity with Bento Split / 2-Column / Stacked layouts, draggable vertical & horizontal splitters, tabbed Live Cell & Pair Inspector with dual-swatch pair tiles, full-width Codebook Evolution Sankey, disambiguated heatmap labels, inline pan/zoom HUD, and Pop-Out Chart Lightbox.
