@@ -363,3 +363,17 @@ test("B5-S1-F04 & B5-S1-F07: buildQualitativeIndexFromItems unwraps parseAnalyti
   assert.ok(!idx.memos[0].codes.some((c) => /zotero\/note|ai-first-pass|qualitative-memo/i.test(c)));
   assert.ok(!idx.flatCodes.some((c) => /zotero\/note|ai-first-pass|qualitative-memo/i.test(c.path)));
 });
+
+test("B6-S2-F02: 0-arg getQualitativeCodebookPayload synthesizes live codebook from registered definitions and returns both qdcXml and xml", () => {
+  adapter.saveCodeDefinitions({
+    "authenticity/provenance": { color: "#e879f9", description: "Studio lineage verification" },
+    "authenticity/aporia": { color: "#38bdf8", description: "Ontological tension" },
+  });
+  const payload = adapter.getQualitativeCodebookPayload();
+  assert.ok(payload && payload.codeCount >= 2, `expected >=2 codes from 0-arg call, got ${payload && payload.codeCount}`);
+  assert.equal(typeof payload.qdcXml, "string");
+  assert.equal(payload.qdcXml, payload.xml);
+  assert.match(payload.qdcXml, /<Code\b[^>]*name="authenticity"/);
+  assert.match(payload.qdcXml, /<Code\b[^>]*name="provenance"/);
+  adapter.saveCodeDefinitions({});
+});

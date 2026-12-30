@@ -5,7 +5,7 @@
         {
           "version": "1.0.3",
           "update_link": "https://github.com/Asstrole/zotero-qualitative-studio/releases/download/v1.0.3/zotero-qualitative-studio.xpi",
-          "update_hash": "sha512:e813a9596694692ad50e483517ef7b0893eef7dbdc5db2fdf8e8c0696e716f962fedfd4d701cb3c0ef5468eaf9425c09480a6f37d22410eb94ccba3d2322b8a0",
+          "update_hash": "sha512:0b02a431a2649135a77b8a1d57562460d5513e9fc4bdc21217be487eb06aa9f4fa08f9fefc53d013af234133d27e383f5f27a3dbfa198a1a55e2294f317dbd7d",
           "applications": {
             "zotero": {
               "strict_min_version": "6.999",

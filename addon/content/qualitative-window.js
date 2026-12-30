@@ -2648,6 +2648,10 @@
     const root = doc.getElementById("zqs-root");
     if (!root) return;
     root.setAttribute("data-theme", state.theme);
+    if (doc.documentElement) {
+      doc.documentElement.setAttribute("data-theme", state.theme);
+      doc.documentElement.style.colorScheme = state.theme;
+    }
     root.textContent = "";
 
     const api = getApi();
@@ -2845,15 +2849,54 @@
         if (window.matchMedia) {
           const mq = window.matchMedia("(prefers-color-scheme: light)");
           if (typeof mq.addEventListener === "function") {
-            mq.addEventListener("change", () => {
-              if (!state._userToggledTheme) {
-                state.theme = detectInitialTheme();
-                render();
+            const onMqChange = () => {
+              const curPref = api ? String(api.getPref("themeMode", "auto") || "auto") : "auto";
+              if (!state._userToggledTheme && !curPref.startsWith("user:")) {
+                const next = detectInitialTheme();
+                if (next !== state.theme) {
+                  state.theme = next;
+                  render();
+                }
               }
-            });
+            };
+            mq.addEventListener("change", onMqChange);
+            window.addEventListener(
+              "unload",
+              () => {
+                try { mq.removeEventListener("change", onMqChange); } catch (_) {}
+              },
+              { once: true }
+            );
           }
         }
       } catch (_) {}
+      if (!window._zqsThemeWatcherBound && pgz && typeof pgz.bindZoteroThemeWatcher === "function") {
+        window._zqsThemeWatcherBound = true;
+        const unbindTheme = pgz.bindZoteroThemeWatcher(
+          document,
+          () => {
+            const curPref = api ? String(api.getPref("themeMode", "auto") || "auto") : "auto";
+            if (!state._userToggledTheme && !curPref.startsWith("user:")) {
+              const next = detectInitialTheme();
+              if (next !== state.theme) {
+                state.theme = next;
+                render();
+              }
+            }
+          },
+          null,
+          { persistent: true }
+        );
+        window.addEventListener(
+          "unload",
+          () => {
+            try {
+              if (typeof unbindTheme === "function") unbindTheme();
+            } catch (_) {}
+          },
+          { once: true }
+        );
+      }
       const args = window.arguments && window.arguments[0] ? window.arguments[0] : {};
       await applyLaunchRequest(args);
     },

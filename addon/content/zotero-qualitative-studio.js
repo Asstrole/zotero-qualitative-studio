@@ -359,6 +359,8 @@
     }
   }
 
+  const _memPrefs = new Map();
+
   function getPref(key, fallback) {
     try {
       if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.get === "function") {
@@ -366,10 +368,12 @@
         if (v !== undefined && v !== null) return v;
       }
     } catch (_) {}
+    if (_memPrefs.has(key)) return _memPrefs.get(key);
     return fallback;
   }
 
   function setPref(key, val) {
+    _memPrefs.set(key, val);
     try {
       if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.set === "function") {
         Zotero.Prefs.set(PREF_PREFIX + key, val, true);
@@ -965,6 +969,7 @@
   }
 
   let _cachedChronicleReport = null;
+  let _lastHarvestedIndex = null;
 
   function computeAndCacheChronicleReport(idx) {
     if (!idx || typeof idx !== "object") return _cachedChronicleReport;
@@ -1008,6 +1013,7 @@
       memoTag: String(getPref("memoTag", "#qualitative-memo")),
       transcriptTag: String(getPref("transcriptTag", "#qualitative-transcript")),
     });
+    _lastHarvestedIndex = built;
     computeAndCacheChronicleReport(built);
     return built;
   }
@@ -1300,16 +1306,55 @@
     });
   }
 
+  function synthesizeLiveCodebookIndex() {
+    const defs = getCodeDefinitions();
+    const cachedSegs =
+      _lastHarvestedIndex && Array.isArray(_lastHarvestedIndex.segments)
+        ? _lastHarvestedIndex.segments
+        : [];
+    const syntheticSegs = cachedSegs.slice();
+    if (!syntheticSegs.length && Object.keys(defs).length === 0) {
+      const rep = _cachedChronicleReport || getChronicleLevelReport();
+      const slotDist = (rep && rep.slotDistribution && typeof rep.slotDistribution === "object")
+        ? rep.slotDistribution
+        : {};
+      for (const [slotKey, cnt] of Object.entries(slotDist)) {
+        if (Number(cnt) > 0 && slotKey && !isReservedSuiteSystemTag(slotKey)) {
+          syntheticSegs.push({
+            id: `synth-${slotKey}`,
+            docPath: "zotero://library",
+            docTitle: "Cached Corpus Code",
+            lineNumber: 1,
+            text: "",
+            codes: [qdaCore ? qdaCore.normalizeCodePath(slotKey) : slotKey],
+          });
+        }
+      }
+    }
+    const codeTree = qdaCore ? qdaCore.buildCodebookTree(syntheticSegs, defs) : [];
+    const flatCodes = qdaCore ? qdaCore.flattenCodebookTree(codeTree) : [];
+    return { codeTree, flatCodes, segments: syntheticSegs, codeDefs: defs };
+  }
+
   function getQualitativeCodebookPayload(index) {
-    const idx = index && typeof index === "object" ? index : { codeTree: [] };
+    const idx =
+      index && typeof index === "object" && Array.isArray(index.codeTree)
+        ? index
+        : synthesizeLiveCodebookIndex();
     scrubIrbTextSync("probe");
-    if (!qdpxCore) return { xml: "", codeCount: 0 };
+    if (!qdpxCore) return { fileName: "", xml: "", qdcXml: "", codeCount: 0 };
     const scrubbedTree = scrubCodeTreeForExport(idx.codeTree || []);
+    const flatList = Array.isArray(idx.flatCodes)
+      ? idx.flatCodes
+      : qdaCore && typeof qdaCore.flattenCodebookTree === "function"
+      ? qdaCore.flattenCodebookTree(scrubbedTree)
+      : [];
     const xml = scrubIrbTextSync(qdpxCore.exportQdcCodebookXml(scrubbedTree, { origin: "Aporia Atelier Qualitative Studio (Zotero)" }));
     return {
       fileName: `Qualitative_Codebook_${new Date().toISOString().slice(0, 10)}.qdc`,
       xml,
-      codeCount: Array.isArray(idx.flatCodes) ? idx.flatCodes.length : 0,
+      qdcXml: xml,
+      codeCount: flatList.length,
     };
   }
 
@@ -2003,6 +2048,7 @@
     exportQdpxBytes,
     isReservedSuiteSystemTag,
     getIrbStoreError: () => _irbStoreCorruptError,
+    getIrbStoreState: () => ({ store: _irbMemoryStore, corruptError: _irbStoreCorruptError }),
     createZoteroNoteWithTags,
     createAnalyticalMemoNote,
     importTranscriptAsZoteroNote,
