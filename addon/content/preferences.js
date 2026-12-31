@@ -1,5 +1,5 @@
 /* Qualitative Studio Preferences Pane Controller */
-/* global Zotero, window, document */
+/* global Zotero, window, document, AporiaPipelineGuideZotero */
 "use strict";
 
 window.QualitativeStudioPrefs = {
@@ -20,6 +20,9 @@ window.QualitativeStudioPrefs = {
         sourcePluginId: "zotero-qualitative-studio@asstrole",
         sourcePluginName: "Qualitative Studio Preferences (Zotero)",
       });
+    }
+    if (pgz && typeof pgz.mountZoteroAvionicsSlots === "function") {
+      pgz.mountZoteroAvionicsSlots(document);
     }
 
     this.renderSuitePills(api);

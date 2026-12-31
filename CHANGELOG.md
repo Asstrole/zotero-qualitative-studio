@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.6] - 2027-01-01
+
+- 100% zero-<select>/<menulist> Zotero Avionics custom selectors across 6-tab CAQDAS workbench, 4-Archetype Avionics de-pilling, live Dark/Light overlay theme watcher, and 41-module in-suite Component Picker parity.
+
 ## [1.0.5] - 2026-12-31
 
 - Shared Zotero Dual-Open pop-out cluster infrastructure, 12-workspace L3 Synthesis Matrix Suite Menu integration, and harmonized 2-Mode Atelier Cart & 6-Bay Studio bay cards.

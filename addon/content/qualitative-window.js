@@ -8,7 +8,7 @@
   const TAB_BANNERS = {
     codebook: {
       id: "codebook",
-      label: "🌳 Codebook & segments",
+      label: "Codebook",
       guideTab: "codebook",
       kicker: "LAYER 1.5 · HIERARCHICAL CODING",
       title: "Codebook tree and coded segments",
@@ -17,7 +17,7 @@
     },
     memos: {
       id: "memos",
-      label: "📝 Analytical memos",
+      label: "Memos",
       guideTab: "memos",
       kicker: "REFLEXIVE INTERPRETATION",
       title: "Analytical memos and Lincoln & Guba dependability",
@@ -26,7 +26,7 @@
     },
     media: {
       id: "media",
-      label: "🎙️ Media & transcript",
+      label: "Transcript",
       guideTab: "media",
       kicker: "TIME-ALIGNED AUDIO & VIDEO",
       title: "Waveform and transcript coding",
@@ -35,7 +35,7 @@
     },
     analytics: {
       id: "analytics",
-      label: "📊 Matrix & saturation",
+      label: "Matrix & Saturation",
       guideTab: "matrix",
       kicker: "STRUCTURE & NOVELTY TRACKING",
       title: "Co-occurrence matrix and theoretical saturation",
@@ -44,7 +44,7 @@
     },
     triangulation: {
       id: "triangulation",
-      label: "⚖️ Triangulation",
+      label: "Triangulation",
       guideTab: "triangulation",
       kicker: "EMPIRICAL × LITERATURE SYNTHESIS",
       title: "Empirical × Literature Triangulation Split Matrix",
@@ -53,7 +53,7 @@
     },
     qdpx: {
       id: "qdpx",
-      label: "📦 REFI-QDA (.qdpx)",
+      label: "REFI-QDA",
       guideTab: "irb-qdpx",
       kicker: "INSTITUTIONAL INTEROPERABILITY",
       title: "REFI-QDA project and codebook exchange",
@@ -61,6 +61,116 @@
       accent: "#f472b6",
     },
   };
+
+  function sanitizeLiteratureExcerpt(raw) {
+    let s = String(raw == null ? "" : raw);
+    s = s
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<!--[^>]*$/g, " ")
+      .replace(/<!--\s*TNT_META_START\s*--[^>]*?(?=[A-Z@])/g, " ")
+      .replace(/<\/?[a-z][a-z0-9:-]*\b[^>]*>/gi, " ")
+      .replace(/<\/?[a-z][^>]*$/i, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&amp;/gi, "&")
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const code = Number(dec);
+        return Number.isFinite(code) && code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+      })
+      .replace(/^#{1,6}\s+/gm, "")
+      .replace(/\[![a-z0-9_-]+\][+-]?\s*/gi, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+      .trim();
+    return s.length > 260 ? s.slice(0, 257).trimEnd() + "…" : s;
+  }
+
+  function createAvioSelect(doc, parentEl, opts) {
+    const pgz =
+      (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero) ||
+      (window && window.AporiaPipelineGuideZotero) ||
+      null;
+    if (pgz && typeof pgz.createZoteroAvionicsSelect === "function") {
+      return pgz.createZoteroAvionicsSelect(parentEl || doc, opts);
+    }
+    const o = opts && typeof opts === "object" ? opts : {};
+    const list = Array.isArray(o.options) ? o.options : [];
+    let curVal = String(o.value != null ? o.value : (list[0] && list[0].value) || "");
+    const btn = el(doc, "button", "zqs-btn " + (o.cls || ""), "");
+    btn.setAttribute("type", "button");
+    const syncLbl = () => {
+      const hit = list.find((x) => String(x.value) === curVal) || list[0];
+      btn.textContent = (hit ? hit.label : curVal) + " ▾";
+    };
+    syncLbl();
+    Object.defineProperty(btn, "value", {
+      configurable: true,
+      get: () => curVal,
+      set: (v) => {
+        curVal = String(v == null ? "" : v);
+        syncLbl();
+      },
+    });
+    if (parentEl) parentEl.appendChild(btn);
+    return btn;
+  }
+
+  function buildScopeAvionicsOptions() {
+    const base = [
+      { value: "library", label: "Active Library", badge: "ALL" },
+      { value: "collection", label: "Selected Zotero Collection", badge: "PANE" },
+      { value: "selection", label: "Selected Zotero Item(s)", badge: "SEL" },
+    ];
+    try {
+      const z = getZotero();
+      if (z && z.Collections && typeof z.Collections.getByLibrary === "function") {
+        let libID = (z.Libraries && z.Libraries.userLibraryID) || 1;
+        const zp = typeof z.getActiveZoteroPane === "function" ? z.getActiveZoteroPane() : null;
+        if (zp && typeof zp.getSelectedLibraryID === "function") {
+          const lid = zp.getSelectedLibraryID();
+          if (lid) libID = lid;
+        }
+        const cols = z.Collections.getByLibrary(libID) || [];
+        const byId = new Map();
+        for (let i = 0; i < cols.length; i++) {
+          const c = cols[i];
+          if (c && c.id) byId.set(c.id, c);
+        }
+        const pathOf = (c) => {
+          const names = [];
+          let cur = c;
+          let guard = 0;
+          while (cur && guard++ < 8) {
+            names.unshift(String(cur.name || "Collection"));
+            const pid = cur.parentID || cur.parentCollectionID || null;
+            cur = pid && byId.has(pid) ? byId.get(pid) : null;
+          }
+          return names.join(" / ");
+        };
+        const sorted = cols
+          .filter((c) => c && !c.deleted && c.id)
+          .map((c) => ({ id: c.id, name: String(c.name || "Collection"), fullPath: pathOf(c) }))
+          .sort((a, b) => a.fullPath.localeCompare(b.fullPath));
+        for (let i = 0; i < Math.min(80, sorted.length); i++) {
+          const c = sorted[i];
+          base.push({
+            value: "col:" + c.id,
+            label: "📁 " + c.name,
+            desc: c.fullPath !== c.name ? c.fullPath : "",
+          });
+        }
+      }
+    } catch (_) {}
+    return base;
+  }
 
   function el(doc, tag, cls, text) {
     const node = doc.createElementNS(XHTML_NS, tag);
@@ -260,6 +370,8 @@
     tab: "codebook",
     theme: detectInitialTheme(),
     scopeMode: "library",
+    scopeValue: "library",
+    collectionID: null,
     searchQuery: "",
     selectedCode: "",
     coocScope: "segment",
@@ -580,7 +692,10 @@
     }
     try {
       state.irbStore = await api.loadIrbStore();
-      state.index = await api.harvestLibraryIndex({ scopeMode: state.scopeMode });
+      state.index = await api.harvestLibraryIndex({
+        scopeMode: state.scopeMode,
+        collectionID: state.collectionID || undefined,
+      });
       if (!state.transcriptId && state.index.transcripts.length) {
         state.transcriptId = state.index.transcripts[0].id;
       }
@@ -714,8 +829,7 @@
       }
       if (existing.length) modal.appendChild(chipWrap);
 
-      const foot = el(doc, "div", "zqs-row");
-      foot.style.justifyContent = "flex-end";
+      const foot = el(doc, "div", "zqs-modal-footer");
       const cancelBtn = el(doc, "button", "zqs-btn", "Cancel");
       cancelBtn.addEventListener("click", closeModal);
       const applyBtn = el(doc, "button", "zqs-btn is-primary", "Apply code");
@@ -748,17 +862,37 @@
       inp.setAttribute("placeholder", "e.g. themes/" + srcCode);
       modal.appendChild(inp);
 
-      const chkRow = el(doc, "label", "zqs-row");
-      const chk = el(doc, "input", "");
-      chk.setAttribute("type", "checkbox");
-      chk.checked = true;
-      chkRow.append(chk, doc.createTextNode(" Cascade rename/merge to child sub-codes"));
-      modal.appendChild(chkRow);
+      let cascadeEnabled = true;
+      const pgzModal = typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null;
+      if (pgzModal && typeof pgzModal.createZoteroAvionicsRocker === "function") {
+        pgzModal.createZoteroAvionicsRocker(doc, {
+          parent: modal,
+          label: "Cascade rename/merge to child sub-codes",
+          value: true,
+          onLabel: "ON",
+          offLabel: "OFF",
+          onChange: (val) => {
+            cascadeEnabled = Boolean(val);
+            updateDiff();
+          },
+        });
+      } else {
+        const chkRow = el(doc, "label", "zqs-row");
+        const chk = el(doc, "input", "");
+        chk.setAttribute("type", "checkbox");
+        chk.checked = true;
+        chk.addEventListener("change", () => {
+          cascadeEnabled = Boolean(chk.checked);
+          updateDiff();
+        });
+        chkRow.append(chk, doc.createTextNode(" Cascade rename/merge to child sub-codes"));
+        modal.appendChild(chkRow);
+      }
 
       const diffBox = el(doc, "div", "zqs-diff-box", "Enter a valid target code path different from the source to inspect the dry-run diff.");
       modal.appendChild(diffBox);
 
-      const updateDiff = () => {
+      function updateDiff() {
         const dst = qdaCore ? qdaCore.normalizeCodePath(inp.value) : inp.value.trim();
         if (!dst || dst.toLowerCase() === srcCode.toLowerCase()) {
           diffBox.textContent = "Enter a valid target code path different from the source to inspect the dry-run diff.";
@@ -768,23 +902,21 @@
           (s.codes || []).some((c) => {
             const cl = c.toLowerCase();
             const sl = srcCode.toLowerCase();
-            return cl === sl || (chk.checked && cl.startsWith(sl + "/"));
+            return cl === sl || (cascadeEnabled && cl.startsWith(sl + "/"));
           })
         );
         diffBox.textContent = `Dry-Run Preview: #${srcCode} → #${dst}\nAffected coded segments: ${affected.length}\n` +
           affected.slice(0, 6).map((s) => `• [${s.docTitle}] "${String(s.text || "").slice(0, 72)}"`).join("\n");
-      };
+      }
       inp.addEventListener("input", updateDiff);
-      chk.addEventListener("change", updateDiff);
 
-      const foot = el(doc, "div", "zqs-row");
-      foot.style.justifyContent = "flex-end";
+      const foot = el(doc, "div", "zqs-modal-footer");
       const cancelBtn = el(doc, "button", "zqs-btn", "Cancel");
       cancelBtn.addEventListener("click", closeModal);
       const applyBtn = el(doc, "button", "zqs-btn is-primary", "Apply refactor");
       applyBtn.addEventListener("click", async () => {
         if (!api) return;
-        const res = await api.executeCodeRenameOrMergeInZotero(srcCode, inp.value, { cascade: chk.checked, scopeMode: state.scopeMode });
+        const res = await api.executeCodeRenameOrMergeInZotero(srcCode, inp.value, { cascade: cascadeEnabled, scopeMode: state.scopeMode });
         if (res.ok) {
           state.selectedCode = qdaCore ? qdaCore.normalizeCodePath(inp.value) : inp.value.trim();
           setStatus(`Refactored #${srcCode} → #${state.selectedCode} (${res.updatedNotes} note(s), ${res.updatedTags} tag(s)).`, false);
@@ -818,8 +950,7 @@
       bodyArea.setAttribute("placeholder", "Record theoretical tension, negative cases, or category boundary decisions…");
       modal.appendChild(bodyArea);
 
-      const foot = el(doc, "div", "zqs-row");
-      foot.style.justifyContent = "flex-end";
+      const foot = el(doc, "div", "zqs-modal-footer");
       const cancelBtn = el(doc, "button", "zqs-btn", "Cancel");
       cancelBtn.addEventListener("click", closeModal);
       const saveBtn = el(doc, "button", "zqs-btn is-primary", "Save Zotero Memo Note");
@@ -850,23 +981,40 @@
       const { backdrop, modal } = buildModalShell(doc, "IRB Pseudonym Shield (Local Profile Only)", "irb-qdpx", closeModal);
       modal.appendChild(el(doc, "div", "zqs-banner-desc", "Stored strictly in aporia-irb-shield-local-only.json inside your local Zotero profile directory — never synced to Zotero Cloud. Fail-closed across REFI-QDA, CSV, Evidence Loom, and Share Kit exports."));
 
-      const armRow = el(doc, "label", "zqs-row");
-      const armChk = el(doc, "input", "");
-      armChk.setAttribute("type", "checkbox");
-      armChk.checked = Boolean(state.irbStore.enabled);
-      armRow.append(armChk, doc.createTextNode(" Arm IRB Pseudonym Shield on all outbound exports"));
-      modal.appendChild(armRow);
+      let irbArmed = Boolean(state.irbStore.enabled);
+      const pgzIrb = typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null;
+      if (pgzIrb && typeof pgzIrb.createZoteroAvionicsRocker === "function") {
+        pgzIrb.createZoteroAvionicsRocker(doc, {
+          parent: modal,
+          label: "Arm IRB Pseudonym Shield on all outbound exports",
+          value: irbArmed,
+          onLabel: "ARMED",
+          offLabel: "PAUSED",
+          onChange: (val) => {
+            irbArmed = Boolean(val);
+          },
+        });
+      } else {
+        const armRow = el(doc, "label", "zqs-row");
+        const armChk = el(doc, "input", "");
+        armChk.setAttribute("type", "checkbox");
+        armChk.checked = irbArmed;
+        armChk.addEventListener("change", () => {
+          irbArmed = Boolean(armChk.checked);
+        });
+        armRow.append(armChk, doc.createTextNode(" Arm IRB Pseudonym Shield on all outbound exports"));
+        modal.appendChild(armRow);
+      }
 
-      modal.appendChild(el(doc, "label", "", "Sensitive Identifier → Pseudonym Rules (one per line: Real Name => Participant P01):"));
+      modal.appendChild(el(doc, "div", "aa-engraved-section-head", "SENSITIVE IDENTIFIER → PSEUDONYM RULES"));
       const rulesArea = el(doc, "textarea", "zqs-textarea");
       rulesArea.value = (state.irbStore.entries || [])
         .map((e) => `${e.real || e.find || ""} => ${e.pseudonym || e.replace || ""}`)
         .join("\n");
-      rulesArea.setAttribute("placeholder", "Jane Doe => Participant P01\nAcme Museum => Institution Alpha");
+      rulesArea.setAttribute("placeholder", "Jordan Rivera => Participant P01\nMetro Art Archive => Institution Alpha");
       modal.appendChild(rulesArea);
 
-      const foot = el(doc, "div", "zqs-row");
-      foot.style.justifyContent = "flex-end";
+      const foot = el(doc, "div", "zqs-modal-footer");
       const cancelBtn = el(doc, "button", "zqs-btn", "Cancel");
       cancelBtn.addEventListener("click", closeModal);
       const saveBtn = el(doc, "button", "zqs-btn is-primary", "Save Local IRB Shield");
@@ -877,9 +1025,9 @@
           .filter((p) => p.length >= 2 && p[0].trim() && p[1].trim())
           .map((p) => ({ real: p[0].trim(), pseudonym: p.slice(1).join("=>").trim(), category: "person" }));
         if (api) {
-          state.irbStore = await api.saveIrbStore({ enabled: armChk.checked, entries });
+          state.irbStore = await api.saveIrbStore({ enabled: irbArmed, entries });
         } else {
-          state.irbStore = { enabled: armChk.checked, entries };
+          state.irbStore = { enabled: irbArmed, entries };
         }
         setStatus(`IRB Pseudonym Shield ${state.irbStore.enabled ? "ARMED" : "updated"} (${entries.length} local rule(s)).`, false);
         state.activeModal = null;
@@ -916,23 +1064,28 @@
     });
     left.appendChild(searchInp);
 
-    const scopeSel = el(doc, "select", "zqs-select");
-    for (const [val, lbl] of [
-      ["library", "Scope: Active Library"],
-      ["collection", "Scope: Selected Collection"],
-      ["selection", "Scope: Selected Item(s)"],
-    ]) {
-      const opt = el(doc, "option", "", lbl);
-      opt.value = val;
-      if (state.scopeMode === val) opt.selected = true;
-      scopeSel.appendChild(opt);
-    }
-    scopeSel.addEventListener("change", () => {
-      state.scopeMode = scopeSel.value;
-      state.isDemoActive = false;
-      refreshIndex();
+    const scopeOptions = buildScopeAvionicsOptions();
+    createAvioSelect(doc, left, {
+      cls: "zqs-avio-sel",
+      kicker: "SCOPE",
+      heading: "Select Zotero Library or Collection Scope",
+      ariaLabel: "Select Zotero Library or Collection Scope",
+      value: state.scopeValue || state.scopeMode || "library",
+      options: scopeOptions,
+      searchable: scopeOptions.length > 5,
+      onChange: (val) => {
+        state.scopeValue = val || "library";
+        if (String(val || "").startsWith("col:")) {
+          state.scopeMode = "collection";
+          state.collectionID = Number(String(val).slice(4)) || null;
+        } else {
+          state.scopeMode = val || "library";
+          state.collectionID = null;
+        }
+        state.isDemoActive = false;
+        refreshIndex();
+      },
     });
-    left.appendChild(scopeSel);
     toolbar.appendChild(left);
 
     const right = el(doc, "div", "zqs-row");
@@ -1027,7 +1180,7 @@
             const sw = el(doc, "span", "zqs-swatch");
             sw.style.background = node.color || "#e879f9";
             leftCluster.append(sw, el(doc, "span", "", "#" + node.path));
-            row.append(leftCluster, el(doc, "span", "zqs-chip", String(node.totalCount ?? node.directCount ?? 0)));
+            row.append(leftCluster, el(doc, "span", "zqs-lcd-chip aa-lcd-readout", String(node.totalCount ?? node.directCount ?? 0)));
             row.addEventListener("click", () => {
               state.scrollPos.codeList = codeList.scrollTop;
               state.scrollPos.segList = 0;
@@ -1182,38 +1335,54 @@
     const transport = el(doc, "div", "zqs-pane");
     const row1 = el(doc, "div", "zqs-row");
 
-    const mediaSel = el(doc, "select", "zqs-select");
-    mediaSel.appendChild(el(doc, "option", "", "Select media attachment…"));
-    for (const mf of state.index.mediaFiles) {
-      const opt = el(doc, "option", "", mf.title);
-      opt.value = mf.id;
-      if (state.mediaId === mf.id) opt.selected = true;
-      mediaSel.appendChild(opt);
-    }
-    mediaSel.addEventListener("change", () => {
-      state.mediaId = mediaSel.value;
-      const found = state.index.mediaFiles.find((m) => m.id === state.mediaId);
-      if (found && found.fileUrl) ensureAudioElement(found.fileUrl);
-      render();
+    const mediaOpts = [
+      { value: "", label: "Select media attachment…" },
+      ...state.index.mediaFiles.map((mf) => ({
+        value: String(mf.id),
+        label: mf.title,
+      })),
+    ];
+    createAvioSelect(doc, row1, {
+      cls: "zqs-avio-sel",
+      kicker: "MEDIA",
+      heading: "Select Media Attachment",
+      ariaLabel: "Select media attachment",
+      value: String(state.mediaId || ""),
+      options: mediaOpts,
+      searchable: mediaOpts.length > 6,
+      onChange: (val) => {
+        state.mediaId = val;
+        const found = state.index.mediaFiles.find((m) => String(m.id) === String(state.mediaId));
+        if (found && found.fileUrl) ensureAudioElement(found.fileUrl);
+        render();
+      },
     });
-    row1.appendChild(mediaSel);
 
-    const trSel = el(doc, "select", "zqs-select");
-    trSel.appendChild(el(doc, "option", "", "Select transcript note…"));
-    for (const tr of state.index.transcripts) {
-      const opt = el(doc, "option", "", tr.title);
-      opt.value = tr.id;
-      if (state.transcriptId === tr.id) opt.selected = true;
-      trSel.appendChild(opt);
-    }
-    trSel.addEventListener("change", () => {
-      state.transcriptId = trSel.value;
-      render();
+    const trOpts = [
+      { value: "", label: "Select transcript note…" },
+      ...state.index.transcripts.map((tr) => ({
+        value: String(tr.id),
+        label: tr.title,
+        badge: Array.isArray(tr.cues) ? `${tr.cues.length} cues` : "",
+      })),
+    ];
+    createAvioSelect(doc, row1, {
+      cls: "zqs-avio-sel",
+      kicker: "TRANSCRIPT",
+      heading: "Select Transcript Note",
+      ariaLabel: "Select transcript note",
+      value: String(state.transcriptId || ""),
+      options: trOpts,
+      searchable: trOpts.length > 6,
+      onChange: (val) => {
+        state.transcriptId = val;
+        render();
+      },
     });
-    row1.appendChild(trSel);
 
-    const activeMedia = state.index.mediaFiles.find((m) => m.id === state.mediaId);
+    const activeMedia = state.index.mediaFiles.find((m) => String(m.id) === String(state.mediaId));
     const playBtn = el(doc, "button", "zqs-btn is-primary", state.isPlaying ? "⏸ Pause" : "▶ Play");
+    playBtn.setAttribute("type", "button");
     playBtn.addEventListener("click", () => {
       const url = (activeMedia && activeMedia.fileUrl) || state.demoAudioUrl;
       if (!url) {
@@ -1234,15 +1403,22 @@
     });
     row1.appendChild(playBtn);
 
+    const speedGroup = el(doc, "div", "zqs-speed-group");
+    speedGroup.setAttribute("role", "group");
+    speedGroup.setAttribute("aria-label", "Playback speed");
     for (const rate of [0.75, 1, 1.25, 1.5, 2]) {
-      const rb = el(doc, "button", "zqs-btn is-sm" + (state.playbackRate === rate ? " is-outline" : ""), `${rate}×`);
+      const isAct = state.playbackRate === rate;
+      const rb = el(doc, "button", "zqs-btn is-sm zqs-speed-btn" + (isAct ? " is-active" : ""), `${rate}×`);
+      rb.setAttribute("type", "button");
+      rb.setAttribute("aria-pressed", isAct ? "true" : "false");
       rb.addEventListener("click", () => {
         state.playbackRate = rate;
         if (state.audioEl) state.audioEl.playbackRate = rate;
         render();
       });
-      row1.appendChild(rb);
+      speedGroup.appendChild(rb);
     }
+    row1.appendChild(speedGroup);
 
     const impBtn = el(doc, "button", "zqs-btn", "📥 Import .vtt / .srt / .json…");
     impBtn.addEventListener("click", async () => {
@@ -1941,24 +2117,37 @@
       hostRow.appendChild(svgBtn);
 
       const kitBtn = el(doc, "button", "zqs-btn is-sm zqs-share-btn", "🎁 + Share Kit");
-      kitBtn.addEventListener("click", () => {
-        if (zGuide && typeof zGuide.stageZoteroShareKitAssets === "function") {
-          const curSvg = spec.getSvgForTheme(state.theme, { fullLabels: true });
-          zGuide.stageZoteroShareKitAssets(window, [
-            {
-              id: `zqs-chart::${spec.fileNameBase}`,
-              title: spec.title,
-              fileName: `${spec.fileNameBase}.svg`,
-              ext: ".svg",
-              stageId: "l15",
-              collection: "Qualitative Studio",
-              content: curSvg,
-            },
-          ]);
-          setStatus(`Staged ${spec.title} (.svg) in Universal Share Kit Cart.`, false);
-          render();
-        }
-      });
+      kitBtn.setAttribute("type", "button");
+      const chartKey = `zqs-chart::${spec.fileNameBase}`;
+      if (zGuide && typeof zGuide.bindZoteroShareKitToggle === "function") {
+        zGuide.bindZoteroShareKitToggle(doc, kitBtn, {
+          itemKey: chartKey,
+          fileName: `${spec.fileNameBase}.svg`,
+          labelIdle: "🎁 + Share Kit",
+          labelLoaded: "✓ Share Kit",
+          tipIdle: `Stage ${spec.title} (.svg) in the Colleague Share Kit`,
+          tipLoaded: `${spec.title} (.svg) staged — click to remove from Share Kit`,
+          sourcePluginId: "zotero-qualitative-studio@asstrole",
+          sourcePluginName: "Qualitative Studio",
+          stageId: "l1_5",
+          buildAssets: () => {
+            const rawSvg = spec.getSvgForTheme(state.theme, { fullLabels: true });
+            const curSvg = api && typeof api.scrubIrbTextSync === "function" ? api.scrubIrbTextSync(rawSvg) : rawSvg;
+            return [
+              {
+                id: chartKey,
+                key: chartKey,
+                title: spec.title,
+                fileName: `${spec.fileNameBase}.svg`,
+                ext: ".svg",
+                stageId: "l1_5",
+                collection: "Qualitative Studio",
+                content: curSvg,
+              },
+            ];
+          },
+        });
+      }
       hostRow.appendChild(kitBtn);
     };
 
@@ -1982,7 +2171,7 @@
         const titleGrp = el(doc, "div", "zqs-row");
         titleGrp.append(
           el(doc, "span", "", "Code Co-Occurrence Heatmap"),
-          el(doc, "span", "zqs-chip", `${matrix.codes.length} codes · max ${matrix.maxCount || 0}`)
+          el(doc, "span", "zqs-lcd-chip aa-lcd-readout", `${matrix.codes.length} codes · max ${matrix.maxCount || 0}`)
         );
         head.appendChild(titleGrp);
         const headActs = el(doc, "div", "zqs-row");
@@ -2047,7 +2236,7 @@
           el(
             doc,
             "span",
-            "zqs-chip " + (sat.plateauReached ? "is-emerald" : "is-amber"),
+            "zqs-lcd-chip aa-lcd-readout " + (sat.plateauReached ? "is-emerald" : "is-amber"),
             sat.plateauReached
               ? `Plateau reached @ doc #${sat.plateauAtDocIndex}`
               : `Active discovery (${sat.totalUniqueCodes} codes · ${sat.totalDocuments} docs)`
@@ -2210,29 +2399,43 @@
 
     const toolbar = el(doc, "div", "zqs-toolbar-card");
     const left = el(doc, "div", "zqs-row");
-    const codeSel = el(doc, "select", "zqs-select");
-    const allOpt = el(doc, "option", "", `All codes (${state.index.segments.length})`);
-    allOpt.value = "";
-    codeSel.appendChild(allOpt);
-    for (const fc of state.index.flatCodes) {
-      const opt = el(doc, "option", "", `#${fc.path} (${fc.totalCount ?? fc.directCount ?? 0})`);
-      opt.value = fc.path;
-      if (state.selectedCode === fc.path) opt.selected = true;
-      codeSel.appendChild(opt);
-    }
-    codeSel.addEventListener("change", () => {
-      state.selectedCode = codeSel.value;
-      render();
+    const codeOpts = [
+      { value: "", label: `All codes (${state.index.segments.length})` },
+      ...state.index.flatCodes.map((fc) => ({
+        value: fc.path,
+        label: `#${fc.path} (${fc.totalCount ?? fc.directCount ?? 0})`,
+        swatchHex: fc.color || (qdaCore ? qdaCore.deterministicColor(fc.path) : "#e879f9"),
+      })),
+    ];
+    createAvioSelect(doc, left, {
+      cls: "zqs-avio-sel",
+      kicker: "THEME",
+      heading: "Select Theme for Triangulation",
+      ariaLabel: "Select theme for triangulation",
+      value: state.selectedCode || "",
+      options: codeOpts,
+      searchable: codeOpts.length > 6,
+      onChange: (val) => {
+        state.selectedCode = val;
+        render();
+      },
     });
-    left.appendChild(codeSel);
 
     for (const [bId, lbl, cnt, cls] of [
-      ["all", "All", tri.allMatches.length, ""],
+      ["all", "All", tri.allMatches.length, "is-all"],
       ["confirming", "Confirming", tri.confirming.length, "is-emerald"],
       ["extending", "Extending", tri.extending.length, "is-cyan"],
       ["discrepant", "Discrepant", tri.discrepant.length, "is-amber"],
     ]) {
-      const pill = el(doc, "button", `zqs-btn is-sm ${state.triBucket === bId ? "is-primary" : cls}`, `${lbl} (${cnt})`);
+      const isAct = state.triBucket === bId;
+      const pill = el(
+        doc,
+        "button",
+        `zqs-btn is-sm zqs-tri-filter-btn ${cls}${isAct ? " is-active" : ""}`,
+        `${lbl} (${cnt})`
+      );
+      pill.setAttribute("type", "button");
+      pill.setAttribute("aria-pressed", isAct ? "true" : "false");
       pill.addEventListener("click", () => {
         state.triBucket = bId;
         render();
@@ -2277,22 +2480,40 @@
     });
     right.appendChild(loomBtn);
 
-    const skBtn = el(doc, "button", "zqs-btn", "🎁 + Share Kit");
-    skBtn.addEventListener("click", async () => {
-      if (!api) return;
-      const res = await api.stageInShareKit([
-        {
-          id: `zqs_tri_${tri.codePath}`,
-          title: `Triangulation — #${tri.codePath}`,
-          fileName: `Triangulation_${String(tri.codePath).replace(/[^A-Za-z0-9_-]+/g, "_")}.md`,
-          ext: ".md",
-          collection: "L1.5 Qualitative Studio",
-          content: blockMd,
+    const skBtn = el(doc, "button", "zqs-btn zqs-share-btn", "🎁 + Share Kit");
+    skBtn.setAttribute("type", "button");
+    const triSlug = String(tri.codePath || "all").replace(/[^A-Za-z0-9_-]+/g, "_");
+    const triItemKey = `zqs_tri_${triSlug}`;
+    const triFileName = `Triangulation_${triSlug}.md`;
+    const zGuideTri = typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null;
+    if (zGuideTri && typeof zGuideTri.bindZoteroShareKitToggle === "function") {
+      zGuideTri.bindZoteroShareKitToggle(doc, skBtn, {
+        itemKey: triItemKey,
+        fileName: triFileName,
+        labelIdle: "🎁 + Share Kit",
+        labelLoaded: "✓ Share Kit",
+        tipIdle: "Stage IRB-scrubbed triangulation memo into Colleague Share Kit",
+        tipLoaded: "Triangulation memo staged in Share Kit — click to remove",
+        sourcePluginId: "zotero-qualitative-studio@asstrole",
+        sourcePluginName: "Qualitative Studio",
+        stageId: "l1_5",
+        buildAssets: () => {
+          const cleanMd = api ? api.scrubIrbTextSync(blockMd) : blockMd;
+          return [
+            {
+              id: triItemKey,
+              key: triItemKey,
+              title: `Triangulation — #${tri.codePath || "all"}`,
+              fileName: triFileName,
+              ext: ".md",
+              stageId: "l1_5",
+              collection: "L1.5 Qualitative Studio",
+              content: cleanMd,
+            },
+          ];
         },
-      ], window.opener || window);
-      setStatus(res.ok ? "Staged IRB-scrubbed triangulation memo into Share Kit." : res.error, !res.ok);
-      render();
-    });
+      });
+    }
     right.appendChild(skBtn);
     toolbar.appendChild(right);
     body.appendChild(toolbar);
@@ -2312,7 +2533,7 @@
         (seg) => {
           const c = el(doc, "div", "zqs-seg-card");
           const meta = el(doc, "div", "zqs-seg-meta");
-          meta.appendChild(el(doc, "span", "", seg.speaker || seg.docTitle || "Participant"));
+          meta.appendChild(el(doc, "span", "zqs-lcd-chip aa-lcd-readout", seg.speaker || seg.docTitle || "Participant"));
           const actRow = el(doc, "div", "zqs-row");
           appendSegmentSourceButtons(doc, actRow, seg, api);
           meta.appendChild(actRow);
@@ -2350,9 +2571,9 @@
           const bCls = m.bucket === "confirming" ? "is-emerald" : m.bucket === "extending" ? "is-cyan" : "is-amber";
           const leftMeta = el(doc, "div", "zqs-row");
           leftMeta.append(
-            el(doc, "span", `zqs-chip ${bCls}`, String(m.bucket || "match").toUpperCase()),
-            el(doc, "span", "", `@${m.citekey}${m.year ? ` (${m.year})` : ""}`),
-            el(doc, "span", "zqs-chip", `Score: ${m.score}`)
+            el(doc, "span", `zqs-stance-stamp ${bCls}`, String(m.bucket || "match").toUpperCase()),
+            el(doc, "span", "zqs-citekey", `@${m.citekey}${m.year ? ` (${m.year})` : ""}`),
+            el(doc, "span", "zqs-lcd-chip aa-lcd-readout", `Score: ${m.score}`)
           );
           meta.appendChild(leftMeta);
           const rightActs = el(doc, "div", "zqs-row");
@@ -2388,7 +2609,20 @@
           meta.appendChild(rightActs);
           c.appendChild(meta);
           c.appendChild(el(doc, "strong", "", m.title || m.citekey));
-          c.appendChild(el(doc, "div", "", `"${String(m.excerpt || "").slice(0, 260)}"`));
+          c.appendChild(el(doc, "div", "", `"${sanitizeLiteratureExcerpt(m.excerpt)}"`));
+          if (Array.isArray(m.matchedTerms) && m.matchedTerms.length > 0) {
+            const termRow = el(doc, "div", "zqs-row");
+            const seenTerms = new Set();
+            for (const rawT of m.matchedTerms) {
+              const cleanT = String(rawT || "").trim().replace(/^#+/, "");
+              if (!cleanT) continue;
+              const lowT = cleanT.toLowerCase();
+              if (seenTerms.has(lowT)) continue;
+              seenTerms.add(lowT);
+              termRow.appendChild(el(doc, "span", "zqs-chip", `#${cleanT}`));
+            }
+            if (seenTerms.size > 0) c.appendChild(termRow);
+          }
           return c;
         },
         { batchSize: PROGRESSIVE_BATCH, scrollKey: "litList" }
@@ -2407,7 +2641,7 @@
     const statusStrip = el(doc, "div", "zqs-toolbar-card");
     statusStrip.append(
       el(doc, "span", "zqs-stat-pill", `${state.index.flatCodes.length} code(s) · ${state.index.segments.length} segment(s) · ${state.index.memos.length} memo(s)`),
-      el(doc, "span", "zqs-chip is-emerald", state.irbStore.enabled ? "🛡️ IRB Shield Armed" : "🛡️ IRB Shield Ready")
+      el(doc, "span", "zqs-lcd-chip aa-lcd-readout is-emerald", state.irbStore.enabled ? "🛡️ IRB Shield Armed" : "🛡️ IRB Shield Ready")
     );
     body.appendChild(statusStrip);
 
@@ -2484,27 +2718,49 @@
     });
     qdpxActs.appendChild(expQdpxBtn);
 
-    const expQdpxSk = el(doc, "button", "zqs-btn", "🎁 Export .qdpx + Share Kit");
-    expQdpxSk.addEventListener("click", async () => {
-      if (!api) return;
-      try {
-        const arch = buildQdpxNow();
-        const res = await api.stageInShareKit([
-          {
-            id: "zqs_qdpx_project",
-            title: arch.fileName,
-            fileName: arch.fileName,
-            ext: ".qdpx",
-            collection: "L1.5 Qualitative Studio",
-            bytes: arch.bytes,
-          },
-        ], window.opener || window);
-        setStatus(res.ok ? `Staged ${arch.fileName} into Colleague Share Kit.` : res.error, !res.ok);
-      } catch (e) {
-        setStatus("Share Kit staging blocked: " + String((e && e.message) || e), true);
-      }
-      render();
-    });
+    const expQdpxSk = el(doc, "button", "zqs-btn zqs-share-btn", "🎁 + Share Kit (.qdpx)");
+    expQdpxSk.setAttribute("type", "button");
+    const zGuideQdpx = typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null;
+    if (zGuideQdpx && typeof zGuideQdpx.bindZoteroShareKitToggle === "function") {
+      zGuideQdpx.bindZoteroShareKitToggle(doc, expQdpxSk, {
+        itemKey: "zqs_qdpx_project",
+        matchItem: (it) =>
+          Boolean(
+            it &&
+              (it.id === "zqs_qdpx_project" ||
+                it.key === "zqs_qdpx_project" ||
+                /\.qdpx$/i.test(String(it.fileName || "")))
+          ),
+        labelIdle: "🎁 + Share Kit (.qdpx)",
+        labelLoaded: "✓ Share Kit (.qdpx)",
+        tipIdle: "Stage IRB-scrubbed REFI-QDA .qdpx project into Colleague Share Kit",
+        tipLoaded: "REFI-QDA .qdpx project staged in Share Kit — click to remove",
+        sourcePluginId: "zotero-qualitative-studio@asstrole",
+        sourcePluginName: "Qualitative Studio",
+        stageId: "l1_5",
+        buildAssets: () => {
+          try {
+            const arch = buildQdpxNow();
+            return [
+              {
+                id: "zqs_qdpx_project",
+                key: "zqs_qdpx_project",
+                title: arch.fileName,
+                fileName: arch.fileName,
+                ext: ".qdpx",
+                stageId: "l1_5",
+                collection: "L1.5 Qualitative Studio",
+                bytes: arch.bytes,
+              },
+            ];
+          } catch (e) {
+            setStatus("Share Kit staging blocked: " + String((e && e.message) || e), true);
+            render();
+            return [];
+          }
+        },
+      });
+    }
     qdpxActs.appendChild(expQdpxSk);
     qdpxCard.appendChild(qdpxActs);
     outPane.appendChild(qdpxCard);
@@ -2537,27 +2793,53 @@
     });
     qdcActs.appendChild(expQdcBtn);
 
-    const expQdcSk = el(doc, "button", "zqs-btn", "🎁 Export .qdc + Share Kit");
-    expQdcSk.addEventListener("click", async () => {
-      if (!api) return;
-      try {
-        const payload = api.getQualitativeCodebookPayload(state.index);
-        const res = await api.stageInShareKit([
-          {
-            id: "zqs_qdc_codebook",
-            title: payload.fileName,
-            fileName: payload.fileName,
-            ext: ".qdc",
-            collection: "L1.5 Qualitative Studio",
-            content: payload.xml,
-          },
-        ], window.opener || window);
-        setStatus(res.ok ? `Staged ${payload.fileName} into Colleague Share Kit.` : res.error, !res.ok);
-      } catch (e) {
-        setStatus("Share Kit staging blocked: " + String((e && e.message) || e), true);
-      }
-      render();
-    });
+    const expQdcSk = el(doc, "button", "zqs-btn zqs-share-btn", "🎁 + Share Kit (.qdc)");
+    expQdcSk.setAttribute("type", "button");
+    if (zGuideQdpx && typeof zGuideQdpx.bindZoteroShareKitToggle === "function") {
+      zGuideQdpx.bindZoteroShareKitToggle(doc, expQdcSk, {
+        itemKey: "zqs_qdc_codebook",
+        matchItem: (it) =>
+          Boolean(
+            it &&
+              (it.id === "zqs_qdc_codebook" ||
+                it.key === "zqs_qdc_codebook" ||
+                /\.qdc$/i.test(String(it.fileName || "")))
+          ),
+        labelIdle: "🎁 + Share Kit (.qdc)",
+        labelLoaded: "✓ Share Kit (.qdc)",
+        tipIdle: "Stage IRB-scrubbed REFI-QDA .qdc codebook into Colleague Share Kit",
+        tipLoaded: "REFI-QDA .qdc codebook staged in Share Kit — click to remove",
+        sourcePluginId: "zotero-qualitative-studio@asstrole",
+        sourcePluginName: "Qualitative Studio",
+        stageId: "l1_5",
+        buildAssets: () => {
+          try {
+            const payload = api
+              ? api.getQualitativeCodebookPayload(state.index)
+              : {
+                  fileName: "Qualitative_Codebook.qdc",
+                  xml: qdpxCore.exportQdcCodebookXml(scrubNodeList(state.index.codeTree)),
+                };
+            return [
+              {
+                id: "zqs_qdc_codebook",
+                key: "zqs_qdc_codebook",
+                title: payload.fileName,
+                fileName: payload.fileName,
+                ext: ".qdc",
+                stageId: "l1_5",
+                collection: "L1.5 Qualitative Studio",
+                content: payload.xml,
+              },
+            ];
+          } catch (e) {
+            setStatus("Share Kit staging blocked: " + String((e && e.message) || e), true);
+            render();
+            return [];
+          }
+        },
+      });
+    }
     qdcActs.appendChild(expQdcSk);
     qdcCard.appendChild(qdcActs);
     outPane.appendChild(qdcCard);
@@ -2785,7 +3067,6 @@
     const body = el(doc, "div", "zqs-body" + (isFillTab ? " is-fill-body" : ""));
     const meta = TAB_BANNERS[state.tab] || TAB_BANNERS.codebook;
     const banner = el(doc, "div", "zqs-banner");
-    banner.style.borderLeftColor = meta.accent;
     const bSvg = el(doc, "div", "zqs-banner-svg");
     appendSafeSvg(doc, bSvg, renderStudioTabBentoSVG(meta.id, state.theme));
     banner.appendChild(bSvg);
