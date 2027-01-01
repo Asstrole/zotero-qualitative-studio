@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.7] - 2027-01-01
+
+- Synced 17-way Pipeline & Visual Studio Guide catalog (api._rev = 5) and updated GitHub README documentation, Companion Suite table, and APA 7 / BibTeX metadata.
+
 ## [1.0.6] - 2027-01-01
 
 - 100% zero-<select>/<menulist> Zotero Avionics custom selectors across 6-tab CAQDAS workbench, 4-Archetype Avionics de-pilling, live Dark/Light overlay theme watcher, and 41-module in-suite Component Picker parity.
