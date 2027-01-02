@@ -8,7 +8,7 @@
 
   const PREF_PREFIX = "extensions.zotero.qualitative-studio.";
   const PLUGIN_ID = "zotero-qualitative-studio";
-  const DEFAULT_VERSION = "1.0.7";
+  const DEFAULT_VERSION = "1.0.8";
   const MENU_CLASS = "zqs-injected-menu";
   const IRB_LOCAL_FILENAME = "aporia-irb-shield-local-only.json";
 
@@ -409,7 +409,7 @@
 
   function registerCodeDefinition(codePath, meta) {
     const norm = qdaCore ? qdaCore.normalizeCodePath(codePath) : String(codePath || "").trim().replace(/^#+/, "");
-    if (!norm) return { ok: false, error: "Enter a valid hierarchical code path (e.g. authenticity/origin)." };
+    if (!norm) return { ok: false, error: "Enter a valid hierarchical code path (e.g. cognition/scaffolding)." };
     const defs = getCodeDefinitions();
     const m = meta && typeof meta === "object" ? meta : {};
     defs[norm] = {

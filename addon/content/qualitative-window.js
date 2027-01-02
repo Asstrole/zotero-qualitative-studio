@@ -417,7 +417,47 @@
     scrollPos: { codeList: 0, segList: 0, cueList: 0, empList: 0, litList: 0 },
     _searchTimer: null,
     _audioTickMs: 0,
+    uvReaderEnabled: false,
+    uvNavHitIndex: -1,
+    _uvHitNodes: [],
+    _unsubUvReader: null,
   };
+
+  function buildActiveCodebookCodesFromState() {
+    const flat = state.index && Array.isArray(state.index.flatCodes) ? state.index.flatCodes : [];
+    return flat
+      .map((c) => {
+        const rawPath = String((c && c.path) || (c && c.name) || "").trim();
+        const rawName = String((c && c.name) || rawPath).trim();
+        if (!rawPath && !rawName) return null;
+        return {
+          code: rawPath || rawName,
+          id: rawPath || rawName,
+          path: rawPath || rawName,
+          name: (rawPath || rawName).replace(/_/g, " "),
+          label: rawName.replace(/_/g, " "),
+          color: String((c && c.color) || "#e879f9"),
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function syncActiveCodebookBridgeToZoteroApi() {
+    const codes = buildActiveCodebookCodesFromState();
+    const api = getApi();
+    if (api && typeof api === "object") {
+      api.getActiveCodebookCodes = () => buildActiveCodebookCodesFromState();
+      api.getActiveProject = () => ({
+        name: "Qualitative Studio Codebook",
+        codes: buildActiveCodebookCodesFromState(),
+      });
+      api.activeProject = {
+        name: "Qualitative Studio Codebook",
+        codes,
+      };
+    }
+    return codes;
+  }
 
   const PROGRESSIVE_BATCH = 60;
 
@@ -569,6 +609,207 @@
     state.statusErr = Boolean(isErr);
   }
 
+  function resolveZoteroUvGuide() {
+    const z = getZotero();
+    return (
+      (typeof AporiaPipelineGuideZotero !== "undefined" && AporiaPipelineGuideZotero) ||
+      (typeof window !== "undefined" && window.AporiaPipelineGuideZotero) ||
+      (z && z.AporiaPipelineGuideZotero) ||
+      null
+    );
+  }
+
+  function resolveCodeDescriptionFromState(codePath) {
+    if (!codePath) return "";
+    const defs = (state.index && state.index.codeDefs) || {};
+    const entry = defs[codePath] || null;
+    return entry && typeof entry.description === "string" ? entry.description : "";
+  }
+
+  function isZoteroCodePinnedInUvLens(codePath, codeDesc) {
+    if (!codePath || !qdaCore || typeof qdaCore.codeTagToLiteratureQuery !== "function") return false;
+    const pgz = resolveZoteroUvGuide();
+    if (!pgz || typeof pgz.getZoteroUvLensStore !== "function") return false;
+    const query = qdaCore.codeTagToLiteratureQuery(codePath, codeDesc);
+    const phrase =
+      typeof qdaCore.codeTagToUvSkimPhrase === "function"
+        ? qdaCore.codeTagToUvSkimPhrase(codePath, codeDesc)
+        : query;
+    if (!phrase && !query) return false;
+    const store = pgz.getZoteroUvLensStore(window);
+    const list = (store && store.state && Array.isArray(store.state.customTerms)) ? store.state.customTerms : [];
+    const pLow = phrase.toLowerCase();
+    const qLow = query.toLowerCase();
+    return list.some((ct) => {
+      const lbl = String(typeof ct === "string" ? ct : (ct && ct.label) || "").trim().toLowerCase();
+      return Boolean(lbl && (lbl === pLow || (qLow && lbl === qLow)));
+    });
+  }
+
+  async function toggleZoteroCodeInUvLens(codePath, codeDesc) {
+    if (!codePath || !qdaCore || typeof qdaCore.codeTagToLiteratureQuery !== "function") {
+      return { ok: false, pinned: false, phrase: "" };
+    }
+    const pgz = resolveZoteroUvGuide();
+    if (!pgz || typeof pgz.updateZoteroUvLens !== "function") {
+      return { ok: false, pinned: false, phrase: "" };
+    }
+    const query = qdaCore.codeTagToLiteratureQuery(codePath, codeDesc);
+    const phrase =
+      typeof qdaCore.codeTagToUvSkimPhrase === "function"
+        ? qdaCore.codeTagToUvSkimPhrase(codePath, codeDesc)
+        : query;
+    if (!phrase) return { ok: false, pinned: false, phrase: "" };
+    if (typeof pgz.ensureZoteroUvLensHydrated === "function") {
+      try {
+        await pgz.ensureZoteroUvLensHydrated(window);
+      } catch (_) {}
+    }
+    const wasPinned = isZoteroCodePinnedInUvLens(codePath, codeDesc);
+    const pLow = phrase.toLowerCase();
+    const qLow = query.toLowerCase();
+    pgz.updateZoteroUvLens(window, (d) => {
+      const cur = Array.isArray(d.customTerms) ? d.customTerms : [];
+      const filtered = cur.filter((ct) => {
+        const lbl = String(typeof ct === "string" ? ct : (ct && ct.label) || "").trim().toLowerCase();
+        return lbl !== pLow && (!qLow || lbl !== qLow);
+      });
+      if (wasPinned) {
+        d.customTerms = filtered;
+      } else {
+        d.customTerms = filtered.concat([{ label: phrase, channel: "study" }]);
+        d.uvEnabled = true;
+        if (!d.channels || typeof d.channels !== "object") {
+          d.channels = { query: true, study: true, methods: true, imrad: true };
+        } else {
+          d.channels.study = true;
+        }
+      }
+    });
+    if (typeof pgz.flushPersistZoteroUvLens === "function") {
+      try {
+        await pgz.flushPersistZoteroUvLens(window);
+      } catch (_) {}
+    }
+    return { ok: true, pinned: !wasPinned, phrase };
+  }
+
+  function launchZoteroLiteratureSearchForCode(codePath, codeDesc) {
+    if (!codePath || !qdaCore || typeof qdaCore.codeTagToLiteratureQuery !== "function") {
+      return { ok: false, query: "" };
+    }
+    const query = qdaCore.codeTagToLiteratureQuery(codePath, codeDesc);
+    if (!query) return { ok: false, query: "" };
+    const z = getZotero();
+    const sent = z && z.LibrarySentinel;
+    if (sent && typeof sent.openWindow === "function") {
+      sent.openWindow("My Library", null, {
+        tab: "frontier",
+        frontierQuery: query,
+        autoFetchFrontier: true,
+      });
+      setStatus(`Opened Library Sentinel OpenAlex search for #${codePath} ("${query}").`, false);
+      return { ok: true, query };
+    }
+    setStatus(`Install Zotero Library Sentinel (L0) to search OpenAlex literature for "${query}".`, true);
+    render();
+    return { ok: false, query };
+  }
+
+  function mountZoteroCodeLiteratureBridgeButtons(doc, hostEl, codePath, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    if (!doc || !hostEl || !codePath || !qdaCore || typeof qdaCore.codeTagToLiteratureQuery !== "function") {
+      return null;
+    }
+    const desc = o.description !== undefined ? o.description : resolveCodeDescriptionFromState(codePath);
+    const query = qdaCore.codeTagToLiteratureQuery(codePath, desc);
+    const uvPhrase =
+      typeof qdaCore.codeTagToUvSkimPhrase === "function"
+        ? qdaCore.codeTagToUvSkimPhrase(codePath, desc)
+        : query;
+    if (!query) return null;
+    const sizeCls = o.small ? " is-sm" : "";
+
+    const searchBtn = el(doc, "button", "zqs-btn" + sizeCls + " zqs-lit-bridge-btn is-sentinel-search", "🧭 Search Literature");
+    searchBtn.setAttribute("type", "button");
+    searchBtn.setAttribute("title", `Search OpenAlex in Library Sentinel for #${codePath} ("${query}")`);
+    searchBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      launchZoteroLiteratureSearchForCode(codePath, desc);
+    });
+    hostEl.appendChild(searchBtn);
+
+    const uvBtn = el(doc, "button", "zqs-btn" + sizeCls + " zqs-lit-bridge-btn is-uv-pin", "🟣 + UV Skim");
+    uvBtn.setAttribute("type", "button");
+    const syncUvBtn = () => {
+      const pinned = isZoteroCodePinnedInUvLens(codePath, desc);
+      uvBtn.classList.toggle("is-uv-pinned", pinned);
+      uvBtn.setAttribute("aria-pressed", pinned ? "true" : "false");
+      uvBtn.textContent = pinned ? "🟣 ✓ UV Skim" : "🟣 + UV Skim";
+      uvBtn.setAttribute(
+        "title",
+        pinned
+          ? `Pinned "${uvPhrase}" in portable Zotero UV Skim Lens (aporia-uv-lens.json) — click to unpin`
+          : `Pin "${uvPhrase}" (#${codePath}) into portable Zotero UV Skim Lens (aporia-uv-lens.json) for abstract & PDF skimming`
+      );
+    };
+    syncUvBtn();
+    uvBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const res = await toggleZoteroCodeInUvLens(codePath, desc);
+      syncUvBtn();
+      if (res && res.ok) {
+        setStatus(
+          res.pinned
+            ? `🟣 Pinned "${res.phrase}" (#${codePath}) to portable UV Skim Lens.`
+            : `Removed "${res.phrase}" from portable UV Skim Lens.`,
+          false
+        );
+      }
+    });
+    hostEl.appendChild(uvBtn);
+    return { searchBtn, uvBtn };
+  }
+
+  function renderZoteroTheoreticalSamplingCard(doc, hostEl, codePath, totalLitCount, isZeroVisible) {
+    if (!doc || !hostEl || !codePath || !qdaCore || typeof qdaCore.codeTagToLiteratureQuery !== "function") {
+      return null;
+    }
+    const desc = resolveCodeDescriptionFromState(codePath);
+    const query = qdaCore.codeTagToLiteratureQuery(codePath, desc);
+    if (!query) return null;
+    const card = el(
+      doc,
+      "div",
+      "zqs-seg-card zqs-tri-sampling-card " + (totalLitCount === 0 ? "is-zero-lit" : "is-sparse-lit")
+    );
+    card.appendChild(
+      el(
+        doc,
+        "div",
+        "zqs-tri-sampling-kicker",
+        totalLitCount === 0
+          ? "CONSTANT-COMPARISON THEORETICAL SAMPLING · 0 LITERATURE MATCHES"
+          : `CONSTANT-COMPARISON THEORETICAL SAMPLING · SPARSE LITERATURE (${totalLitCount})`
+      )
+    );
+    card.appendChild(
+      el(
+        doc,
+        "div",
+        "zqs-tri-sampling-copy",
+        totalLitCount === 0 || isZeroVisible
+          ? `No triangulated Zotero literature records matched emergent code #${codePath} yet. Sweep OpenAlex for "${query}" in Library Sentinel or pin this concept to your portable UV Skim lens.`
+          : `Only ${totalLitCount} Zotero literature record${totalLitCount === 1 ? "" : "s"} matched #${codePath}. Broaden theoretical sampling for "${query}" in Library Sentinel or pin to UV Skim.`
+      )
+    );
+    const acts = el(doc, "div", "zqs-row zqs-tri-sampling-actions");
+    mountZoteroCodeLiteratureBridgeButtons(doc, acts, codePath, { small: true, description: desc });
+    card.appendChild(acts);
+    hostEl.appendChild(card);
+    return card;
+  }
+
   function copyToClipboard(txt) {
     try {
       const ch = Components.classes["@mozilla.org/widget/clipboardhelper;1"]
@@ -594,17 +835,17 @@
     const demoMd = bundle
       ? bundle.transcriptMarkdown
       : [
-          "# Demo Interview — Curatorial Trust",
-          "- [00:00:04.100 - 00:00:07.800] **Participant P01:** ==First I inspect the provenance ledger to confirm unbroken custodial lineage.== #provenance/custody/ledger #authenticity/origin",
-          "- [00:00:08.300 - 00:00:11.700] **Participant P01:** ==Perceptual verisimilitude and gallery framing still anchor my intuition.== #authenticity/perceptual/framing",
-          "- [00:00:16.100 - 00:00:19.800] **Participant P01:** ==Whenever exhibition history is missing, collectors experience an authenticity aporia.== #authenticity/tension/aporia #provenance/custody/ledger",
+          "# Demo Interview — Cognitive Scaffolding",
+          "- [00:00:04.100 - 00:00:07.800] **Participant P01:** ==First I trace annotated subgoal blocks to see how each step connects.== #cognition/scaffolding/subgoals #cognition/schema",
+          "- [00:00:08.300 - 00:00:11.700] **Participant P01:** ==Worked-example fading and self-explanation anchor my retention.== #cognition/transfer/self-explanation",
+          "- [00:00:16.100 - 00:00:19.800] **Participant P01:** ==Whenever subgoal rationale is omitted, learners hit a transfer bottleneck.== #cognition/tension/bottleneck #cognition/scaffolding/subgoals",
         ].join("\n");
-    const segs = qdaCore ? qdaCore.extractCodedSegmentsFromMarkdown(demoMd, "demo://Curatorial_Trust_Interview.md", { docTitle: "Demo Interview — Curatorial Trust" }) : [];
+    const segs = qdaCore ? qdaCore.extractCodedSegmentsFromMarkdown(demoMd, "demo://Cognitive_Scaffolding_Interview.md", { docTitle: "Demo Interview — Cognitive Scaffolding" }) : [];
     const defs = {
-      "provenance/custody/ledger": { color: "#38bdf8", description: "Custodial lineage & provenance verification" },
-      "authenticity/perceptual/framing": { color: "#e879f9", description: "Gallery & perceptual framing signals" },
-      "authenticity/tension/aporia": { color: "#fb923c", description: "Tension between technical hash and studio history" },
-      "provenance/bridge/curatorial": { color: "#34d399", description: "Curatorial notes bridging credibility gaps" },
+      "cognition/scaffolding/subgoals": { color: "#38bdf8", description: "Annotated subgoal blocks & schema cues" },
+      "cognition/transfer/self-explanation": { color: "#e879f9", description: "Faded examples & self-explanation prompts" },
+      "cognition/tension/bottleneck": { color: "#fb923c", description: "Transfer bottleneck when rationale is omitted" },
+      "cognition/bridge/peer-explanation": { color: "#34d399", description: "Peer explanation bridging transfer gaps" },
     };
     const tree = qdaCore ? qdaCore.buildCodebookTree(segs, defs) : [];
     const flat = qdaCore ? qdaCore.flattenCodebookTree(tree) : [];
@@ -615,18 +856,18 @@
       flatCodes: flat,
       memos: [
         {
-          title: "Reflexive Memo — Cryptographic Proof vs. Curatorial Aura",
-          codes: ["authenticity/tension/aporia", "provenance/custody/ledger"],
-          body: "Informants treat ledger verification as a necessary floor rather than a sufficient condition for artistic authenticity.",
-          docPath: "demo://Memo_Cryptographic_Aura.md",
+          title: "Reflexive Memo — Worked Examples vs. Unguided Exploration",
+          codes: ["cognition/tension/bottleneck", "cognition/scaffolding/subgoals"],
+          body: "Informants treat worked steps as an initial scaffold rather than a sufficient condition for far transfer.",
+          docPath: "demo://Memo_Cognitive_Transfer.md",
         },
       ],
       transcripts: [
         {
           id: "demo-transcript",
           itemID: null,
-          title: "Demo Interview — Curatorial Trust & Provenance",
-          docPath: "demo://Curatorial_Trust_Interview.md",
+          title: "Demo Interview — Cognitive Scaffolding & Transfer",
+          docPath: "demo://Cognitive_Scaffolding_Interview.md",
           markdown: demoMd,
           cues,
         },
@@ -634,7 +875,7 @@
       mediaFiles: [
         {
           id: "demo-wav",
-          title: "Demo_Interview_Curatorial_Trust.wav (Synthetic 16-bit PCM)",
+          title: "Demo_Interview_Cognitive_Scaffolding.wav (Synthetic 16-bit PCM)",
           filePath: "",
           fileUrl: state.demoAudioUrl,
           contentType: "audio/wav",
@@ -642,37 +883,37 @@
       ],
       literatureRecords: [
         {
-          citekey: "newman2019authenticity",
-          title: "The Psychology of Authenticity",
-          year: "2019",
-          docPath: "demo://newman2019",
-          tags: ["provenance/custody/ledger", "authenticity"],
-          fullTextLower: "the psychology of authenticity historical authenticity evaluations rely on unbroken custodial provenance and perceived contagion from the creator's studio provenance/custody/ledger",
+          citekey: "sweller1988cognitive",
+          title: "Cognitive Load During Problem Solving",
+          year: "1988",
+          docPath: "demo://sweller1988",
+          tags: ["cognition/scaffolding/subgoals", "cognition"],
+          fullTextLower: "cognitive load during problem solving schema acquisition relies on structured worked examples and reduced extraneous working-memory load cognition/scaffolding/subgoals",
           excerpts: [
             {
-              text: "Historical authenticity evaluations rely on unbroken custodial provenance and perceived contagion from the creator's studio.",
+              text: "Schema acquisition relies on structured worked examples that reduce extraneous working-memory load during problem solving.",
               slot: 4,
               page: "14",
             },
           ],
         },
         {
-          citekey: "lehman2019authenticity",
-          title: "Authenticity as Meaning and Perceptual Framing",
-          year: "2019",
-          docPath: "demo://lehman2019",
-          tags: ["authenticity/perceptual/framing", "authenticity/tension/aporia"],
-          fullTextLower: "authenticity as meaning and perceptual framing however discrepant market observations indicate institutional gallery framing can override absent provenance metadata authenticity/tension/aporia",
+          citekey: "kalyuga2003expertise",
+          title: "The Expertise Reversal Effect in Instructional Design",
+          year: "1988",
+          docPath: "demo://kalyuga2003",
+          tags: ["cognition/transfer/self-explanation", "cognition/tension/bottleneck"],
+          fullTextLower: "the expertise reversal effect however longitudinal lab observations indicate advanced learners benefit when redundant worked-example steps are faded cognition/tension/bottleneck",
           excerpts: [
             {
-              text: "However, discrepant market observations indicate institutional gallery framing can override absent provenance metadata.",
+              text: "However, longitudinal lab observations indicate advanced learners benefit when redundant worked-example steps are faded.",
               slot: 6,
               page: "29",
             },
           ],
         },
       ],
-      docContents: new Map([["demo://Curatorial_Trust_Interview.md", demoMd]]),
+      docContents: new Map([["demo://Cognitive_Scaffolding_Interview.md", demoMd]]),
       codeDefs: defs,
     };
   }
@@ -683,10 +924,12 @@
       state.index = buildDemoMicroStudyIndex();
       state.transcriptId = "demo-transcript";
       state.mediaId = "demo-wav";
+      syncActiveCodebookBridgeToZoteroApi();
       render();
       return;
     }
     if (!api) {
+      syncActiveCodebookBridgeToZoteroApi();
       render();
       return;
     }
@@ -705,6 +948,7 @@
     } catch (e) {
       setStatus("Scan error: " + String((e && e.message) || e), true);
     }
+    syncActiveCodebookBridgeToZoteroApi();
     render();
   }
 
@@ -814,7 +1058,7 @@
       modal.appendChild(el(doc, "label", "", "Code path (#parent/child):"));
       const inp = el(doc, "input", "zqs-input");
       inp.setAttribute("type", "text");
-      inp.setAttribute("placeholder", "e.g. authenticity/origin/temporal-anchor");
+      inp.setAttribute("placeholder", "e.g. cognition/scaffolding/subgoal-labels");
       inp.value = mSpec.initialCode || "";
       modal.appendChild(inp);
 
@@ -853,7 +1097,7 @@
     }
 
     if (mSpec.kind === "rename-code") {
-      const srcCode = mSpec.sourceCode || state.selectedCode || "authenticity";
+      const srcCode = mSpec.sourceCode || state.selectedCode || "cognition";
       const { backdrop, modal } = buildModalShell(doc, `Rename or Merge #${srcCode}`, "refactor", closeModal);
       modal.appendChild(el(doc, "div", "zqs-banner-desc", "Preview-first refactoring across Zotero notes and hierarchical item tags."));
       modal.appendChild(el(doc, "label", "", "Target code path (parent/child):"));
@@ -1011,7 +1255,7 @@
       rulesArea.value = (state.irbStore.entries || [])
         .map((e) => `${e.real || e.find || ""} => ${e.pseudonym || e.replace || ""}`)
         .join("\n");
-      rulesArea.setAttribute("placeholder", "Jordan Rivera => Participant P01\nMetro Art Archive => Institution Alpha");
+      rulesArea.setAttribute("placeholder", "Jordan Rivera => Participant P01\nMetro Learning Lab => Institution Alpha");
       modal.appendChild(rulesArea);
 
       const foot = el(doc, "div", "zqs-modal-footer");
@@ -1098,7 +1342,7 @@
 
     const renBtn = el(doc, "button", "zqs-btn", "Rename / Merge");
     renBtn.addEventListener("click", () => {
-      state.activeModal = { kind: "rename-code", sourceCode: state.selectedCode || (state.index.flatCodes[0] && state.index.flatCodes[0].path) || "authenticity" };
+      state.activeModal = { kind: "rename-code", sourceCode: state.selectedCode || (state.index.flatCodes[0] && state.index.flatCodes[0].path) || "cognition" };
       render();
     });
     right.appendChild(renBtn);
@@ -1144,12 +1388,20 @@
     const segPane = el(doc, "div", "zqs-pane");
     const segHead = el(doc, "div", "zqs-pane-head");
     const segTitleSpan = el(doc, "span", "");
-    const memoCta = el(doc, "button", "zqs-btn is-sm", "+ Analytical Memo");
-    memoCta.addEventListener("click", () => {
-      state.activeModal = { kind: "new-memo" };
-      render();
-    });
-    segHead.append(segTitleSpan, memoCta);
+    const segHeadActs = el(doc, "div", "zqs-row");
+    const renderSegHeadActions = () => {
+      segHeadActs.textContent = "";
+      if (state.selectedCode) {
+        mountZoteroCodeLiteratureBridgeButtons(doc, segHeadActs, state.selectedCode, { small: true });
+      }
+      const memoCta = el(doc, "button", "zqs-btn is-sm", "+ Analytical Memo");
+      memoCta.addEventListener("click", () => {
+        state.activeModal = { kind: "new-memo" };
+        render();
+      });
+      segHeadActs.appendChild(memoCta);
+    };
+    segHead.append(segTitleSpan, segHeadActs);
     segPane.appendChild(segHead);
 
     const segList = el(doc, "div", "zqs-seg-list");
@@ -1199,6 +1451,7 @@
         return codeOk && qOk;
       });
       segTitleSpan.textContent = `Coded Segments (${filteredSegs.length})${state.selectedCode ? ` · #${state.selectedCode}` : ""}`;
+      renderSegHeadActions();
 
       if (!filteredSegs.length) {
         segList.appendChild(
@@ -1490,75 +1743,337 @@
     }
     body.appendChild(transport);
 
-    const cuePane = el(doc, "div", "zqs-pane is-fill-pane");
-    cuePane.appendChild(el(doc, "div", "zqs-pane-head", `Transcript cues (${cues.length})`));
-    if (!cues.length) {
-      cuePane.appendChild(el(doc, "div", "zqs-banner-desc", "Select a timestamped Zotero transcript note above, import a .vtt/.srt/.json file, or click Load Demo Interview."));
-    } else {
-      const list = el(doc, "div", "zqs-seg-list");
-      mountProgressiveList(
-        doc,
-        list,
-        cues,
-        (cue) => {
-          const card = el(doc, "div", "zqs-seg-card");
-          const meta = el(doc, "div", "zqs-seg-meta");
-          const tsBtn = el(doc, "button", "zqs-btn is-sm is-outline", trCore ? trCore.formatSecondsToTimestamp(cue.startSec, false) : `${cue.startSec}s`);
-          tsBtn.addEventListener("click", () => {
-            state.currentTimeSec = cue.startSec;
-            if (state.audioEl) state.audioEl.currentTime = cue.startSec;
-            render();
-          });
-          const leftM = el(doc, "div", "zqs-row");
-          leftM.append(tsBtn, el(doc, "strong", "", cue.speaker || "Speaker"));
-          meta.appendChild(leftM);
+    if (typeof state._unsubUvReader === "function") {
+      try { state._unsubUvReader(); } catch (_) {}
+      state._unsubUvReader = null;
+    }
+    syncActiveCodebookBridgeToZoteroApi();
+    const pgzUv = typeof AporiaPipelineGuideZotero !== "undefined" ? AporiaPipelineGuideZotero : null;
+    const uvCore = (pgzUv && typeof pgzUv.getCore === "function" ? pgzUv.getCore() : null) || window.AporiaPipelineGuideCore || null;
+    const activeCodebookCodes = buildActiveCodebookCodesFromState();
+    const trDocTitle = (activeTr && activeTr.title) || "";
 
-          const rightM = el(doc, "div", "zqs-row");
-          if (activeTr && !state.isDemoActive && (activeTr.noteKey || activeTr.itemID || activeTr.docPath)) {
-            appendDualOpenButtons(doc, rightM, {
-              label: "NOTE",
-              tabTip: "Open Transcript Note at this cue in a Zotero Tab",
-              winTip: "Open Transcript Note at this cue in a standalone New Window",
-              onOpen: (inWin) => {
-                if (api && typeof api.openZoteroNote === "function") {
-                  void api.openZoteroNote(activeTr, { openInWindow: inWin, excerptText: cue.text || "" });
-                }
-              },
-            });
+    const fallbackParagraphs = [];
+    if (activeTr && cues.length === 0 && typeof activeTr.markdown === "string") {
+      const stripped = activeTr.markdown.replace(/^---[\s\S]*?---\s*/, "");
+      const rawLines = stripped.split(/\r?\n/);
+      for (let li = 0; li < rawLines.length; li++) {
+        const ln = rawLines[li].trim();
+        if (!ln || /^#{1,6}\s+/.test(ln)) continue;
+        const lineCodes = [];
+        const tagRe = /(?:^|\s)#([A-Za-z0-9_][\p{L}\p{N}_\-/:]*)/gu;
+        let tm;
+        while ((tm = tagRe.exec(ln)) !== null) {
+          if (tm[1] && !/^[0-9]+$/.test(tm[1]) && !/^[0-9a-f]{6}$/i.test(tm[1])) {
+            lineCodes.push(tm[1]);
           }
-          const codeBtn = el(doc, "button", "zqs-btn is-sm", "+ Code cue");
-          codeBtn.addEventListener("click", () => {
-            state.scrollPos.cueList = list.scrollTop;
-            state.activeModal = {
-              kind: "register-code",
-              onPick: async (pickedCode) => {
-                if (state.isDemoActive && activeTr && trCore) {
-                  activeTr.markdown = trCore.appendCodeToTranscriptLine(activeTr.markdown, cue.lineIndex, pickedCode);
-                  activeTr.cues = trCore.parseMarkdownTranscriptCues(activeTr.markdown);
-                  setStatus(`Coded demo cue with #${pickedCode}.`, false);
-                } else if (api && activeTr && activeTr.itemID) {
-                  await api.appendCodeToZoteroTranscriptNote(activeTr.itemID, cue.lineIndex, pickedCode);
-                  setStatus(`Coded transcript cue with #${pickedCode}.`, false);
-                }
-              },
-            };
-            render();
-          });
-          rightM.appendChild(codeBtn);
-          meta.appendChild(rightM);
-          card.appendChild(meta);
-          card.appendChild(el(doc, "div", "", cue.text));
-          if (cue.codes && cue.codes.length) {
+        }
+        const cleanLn = ln.replace(/(?:^|\s)#[A-Za-z0-9_][\p{L}\p{N}_\-/:]*/gu, "").trim();
+        if (cleanLn) {
+          fallbackParagraphs.push({ lineIndex: li, text: cleanLn, codes: lineCodes });
+        }
+      }
+    }
+
+    const buildUncodedTranscriptSample = () => {
+      if (cues.length > 0) {
+        return cues
+          .filter((c) => !(c.codes && c.codes.length > 0))
+          .map((c) => (c.speaker ? `${c.speaker}: ${c.text}` : c.text))
+          .join("\n");
+      }
+      return fallbackParagraphs
+        .filter((p) => !(p.codes && p.codes.length > 0))
+        .map((p) => p.text)
+        .join("\n");
+    };
+
+    const cuePane = el(doc, "div", "zqs-pane is-fill-pane zqs-transcript-reader-pane");
+    const cueHead = el(doc, "div", "zqs-pane-head zqs-cue-reader-head");
+    cueHead.appendChild(
+      el(
+        doc,
+        "span",
+        "",
+        cues.length > 0 || !fallbackParagraphs.length
+          ? `Transcript cues (${cues.length})`
+          : `Transcript paragraphs (${fallbackParagraphs.length})`
+      )
+    );
+    const cueHeadRight = el(doc, "div", "zqs-row zqs-cue-head-actions");
+    cueHead.appendChild(cueHeadRight);
+    cuePane.appendChild(cueHead);
+
+    const cueListHost = el(doc, "div", "zqs-cue-reader-host");
+    cuePane.appendChild(cueListHost);
+    let uvToolbarCtrl = null;
+
+    const appendZoteroUvTurnNodes = (hostEl, rawTurnText, isCoded) => {
+      if (!state.uvReaderEnabled || isCoded || !uvCore || !pgzUv || typeof pgzUv.getZoteroUvLensStore !== "function") {
+        hostEl.textContent = rawTurnText;
+        return;
+      }
+      const st = pgzUv.getZoteroUvLensStore(window).state;
+      const studyCtx = typeof pgzUv.resolveZoteroActiveStudyUvContext === "function"
+        ? pgzUv.resolveZoteroActiveStudyUvContext(window)
+        : { studyObjectives: [], codebookCodes: [] };
+      const extracted = uvCore.extractSuiteUvSkimTerms({
+        documentTitle: trDocTitle,
+        customTerms: st.customTerms,
+        studyObjectives: studyCtx.studyObjectives,
+        codebookCodes: activeCodebookCodes.length ? activeCodebookCodes : studyCtx.codebookCodes,
+        dismissedAutoIds: st.dismissedAutoIds,
+        mutedTermIds: st.mutedTermIds,
+        termEdits: st.termEdits,
+      });
+
+      const chunks = String(rawTurnText || "").split(/(==[^=\n]+==)/g);
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const chunk = chunks[ci];
+        if (!chunk) continue;
+        if (chunk.length > 4 && chunk.startsWith("==") && chunk.endsWith("==")) {
+          hostEl.appendChild(el(doc, "span", "zqs-sovereign-coded-inline", chunk.slice(2, -2)));
+          continue;
+        }
+        const segRes = uvCore.segmentTextForUvSkim(chunk, {
+          uvEnabled: true,
+          channels: st.channels,
+          terms: extracted.terms,
+          mode: "transcript",
+        });
+        const segs = Array.isArray(segRes.segments) ? segRes.segments : [];
+        for (let si = 0; si < segs.length; si++) {
+          const seg = segs[si];
+          if (!seg || !seg.text) continue;
+          if (seg.kind === "plain") {
+            hostEl.appendChild(el(doc, "span", "aa-zuv-plain", seg.text));
+          } else {
+            const sp = el(doc, "span", `aa-zuv-tok is-uv-${seg.kind}`, seg.text);
+            if (seg.termId) sp.setAttribute("data-uv-term-id", seg.termId);
+            hostEl.appendChild(sp);
+            state._uvHitNodes.push(sp);
+          }
+        }
+      }
+    };
+
+    const syncFocusedZoteroUvHit = (scrollToHit) => {
+      const hits = state._uvHitNodes || [];
+      for (let i = 0; i < hits.length; i++) {
+        if (hits[i] && hits[i].classList) {
+          hits[i].classList.toggle("is-uv-nav-focus", i === state.uvNavHitIndex);
+        }
+      }
+      if (scrollToHit && state.uvNavHitIndex >= 0 && state.uvNavHitIndex < hits.length) {
+        const tgt = hits[state.uvNavHitIndex];
+        if (tgt && typeof tgt.scrollIntoView === "function") {
+          tgt.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      }
+    };
+
+    const paintZoteroTranscriptReaderList = () => {
+      while (cueListHost.firstChild) cueListHost.removeChild(cueListHost.firstChild);
+      state._uvHitNodes = [];
+      if (pgzUv && typeof pgzUv.applyZoteroUvLensCssVars === "function") {
+        pgzUv.applyZoteroUvLensCssVars(cuePane, window, state.theme === "light");
+      }
+      cuePane.classList.toggle("is-aa-uv-skim-on", Boolean(state.uvReaderEnabled));
+
+      if (!cues.length && !fallbackParagraphs.length) {
+        cueListHost.appendChild(
+          el(doc, "div", "zqs-banner-desc", "Select a timestamped Zotero transcript note above, import a .vtt/.srt/.json file, or click Load Demo Interview.")
+        );
+        state.uvNavHitIndex = -1;
+        return;
+      }
+
+      const list = el(doc, "div", "zqs-seg-list" + (state.uvReaderEnabled ? " is-aa-uv-skim-on" : ""));
+      if (!cues.length && fallbackParagraphs.length > 0) {
+        for (const p of fallbackParagraphs) {
+          const isCoded = Boolean(p.codes && p.codes.length > 0);
+          const card = el(doc, "div", "zqs-seg-card" + (isCoded ? " is-coded-sovereign" : ""));
+          if (isCoded) {
+            const leadCode = p.codes[0];
+            const codeHex =
+              (state.index.codeDefs && state.index.codeDefs[leadCode] && state.index.codeDefs[leadCode].color) ||
+              (qdaCore ? qdaCore.deterministicColor(leadCode) : "#e879f9");
+            card.style.setProperty("--zqs-code-c", codeHex);
+          }
+          const proseEl = el(doc, "div", "zqs-cue-prose");
+          appendZoteroUvTurnNodes(proseEl, p.text, isCoded);
+          card.appendChild(proseEl);
+          if (isCoded) {
             const cr = el(doc, "div", "zqs-row");
-            for (const c of cue.codes) cr.appendChild(el(doc, "span", "zqs-chip", "#" + c));
+            for (const c of p.codes) cr.appendChild(el(doc, "span", "zqs-chip", "#" + c));
             card.appendChild(cr);
           }
-          return card;
+          list.appendChild(card);
+        }
+      } else {
+        const effBatch = state.uvReaderEnabled ? Math.max(cues.length, PROGRESSIVE_BATCH) : PROGRESSIVE_BATCH;
+        mountProgressiveList(
+          doc,
+          list,
+          cues,
+          (cue) => {
+            const isCoded = Boolean(cue.codes && cue.codes.length > 0);
+            const card = el(doc, "div", "zqs-seg-card" + (isCoded ? " is-coded-sovereign" : ""));
+            if (isCoded) {
+              const leadCode = cue.codes[0];
+              const codeHex =
+                (state.index.codeDefs && state.index.codeDefs[leadCode] && state.index.codeDefs[leadCode].color) ||
+                (qdaCore ? qdaCore.deterministicColor(leadCode) : "#e879f9");
+              card.style.setProperty("--zqs-code-c", codeHex);
+            }
+            const meta = el(doc, "div", "zqs-seg-meta");
+            const tsBtn = el(doc, "button", "zqs-btn is-sm is-outline", trCore ? trCore.formatSecondsToTimestamp(cue.startSec, false) : `${cue.startSec}s`);
+            tsBtn.addEventListener("click", () => {
+              state.currentTimeSec = cue.startSec;
+              if (state.audioEl) state.audioEl.currentTime = cue.startSec;
+              render();
+            });
+            const leftM = el(doc, "div", "zqs-row");
+            const spkEl = el(doc, "strong", "zqs-cue-speaker");
+            const spkLabel = cue.speaker || "Speaker";
+            if (state.uvReaderEnabled && !isCoded) {
+              appendZoteroUvTurnNodes(spkEl, spkLabel + ":", false);
+            } else {
+              spkEl.textContent = spkLabel;
+            }
+            leftM.append(tsBtn, spkEl);
+            meta.appendChild(leftM);
+
+            const rightM = el(doc, "div", "zqs-row");
+            if (activeTr && !state.isDemoActive && (activeTr.noteKey || activeTr.itemID || activeTr.docPath)) {
+              appendDualOpenButtons(doc, rightM, {
+                label: "NOTE",
+                tabTip: "Open Transcript Note at this cue in a Zotero Tab",
+                winTip: "Open Transcript Note at this cue in a standalone New Window",
+                onOpen: (inWin) => {
+                  if (api && typeof api.openZoteroNote === "function") {
+                    void api.openZoteroNote(activeTr, { openInWindow: inWin, excerptText: cue.text || "" });
+                  }
+                },
+              });
+            }
+            const codeBtn = el(doc, "button", "zqs-btn is-sm", "+ Code cue");
+            codeBtn.addEventListener("click", () => {
+              state.scrollPos.cueList = list.scrollTop;
+              state.activeModal = {
+                kind: "register-code",
+                onPick: async (pickedCode) => {
+                  if (state.isDemoActive && activeTr && trCore) {
+                    activeTr.markdown = trCore.appendCodeToTranscriptLine(activeTr.markdown, cue.lineIndex, pickedCode);
+                    activeTr.cues = trCore.parseMarkdownTranscriptCues(activeTr.markdown);
+                    setStatus(`Coded demo cue with #${pickedCode}.`, false);
+                  } else if (api && activeTr && activeTr.itemID) {
+                    await api.appendCodeToZoteroTranscriptNote(activeTr.itemID, cue.lineIndex, pickedCode);
+                    setStatus(`Coded transcript cue with #${pickedCode}.`, false);
+                  }
+                },
+              };
+              render();
+            });
+            rightM.appendChild(codeBtn);
+            meta.appendChild(rightM);
+            card.appendChild(meta);
+            const proseEl = el(doc, "div", "zqs-cue-prose");
+            appendZoteroUvTurnNodes(proseEl, cue.text || "", isCoded);
+            card.appendChild(proseEl);
+            if (isCoded) {
+              const cr = el(doc, "div", "zqs-row");
+              for (const c of cue.codes) cr.appendChild(el(doc, "span", "zqs-chip", "#" + c));
+              card.appendChild(cr);
+            }
+            return card;
+          },
+          { batchSize: effBatch, scrollKey: "cueList" }
+        );
+      }
+      cueListHost.appendChild(list);
+
+      if (state.uvNavHitIndex >= state._uvHitNodes.length) {
+        state.uvNavHitIndex = state._uvHitNodes.length > 0 ? 0 : -1;
+      }
+      syncFocusedZoteroUvHit(false);
+    };
+
+    paintZoteroTranscriptReaderList();
+
+    if (pgzUv && typeof pgzUv.createZoteroUvToolbarControl === "function") {
+      uvToolbarCtrl = pgzUv.createZoteroUvToolbarControl(doc, cueHeadRight, {
+        win: window,
+        extraClass: "zqs-uv-reader-ctrl",
+        mode: "transcript",
+        popoverTitle: "TRANSCRIPT READER · UV SKIM LENS",
+        getEnabled: () => Boolean(state.uvReaderEnabled),
+        setEnabled: (next) => {
+          state.uvReaderEnabled = Boolean(next);
+          if (!state.uvReaderEnabled) state.uvNavHitIndex = -1;
         },
-        { batchSize: PROGRESSIVE_BATCH, scrollKey: "cueList" }
-      );
-      cuePane.appendChild(list);
+        getSampleText: () => buildUncodedTranscriptSample(),
+        getHitCount: () => (state.uvReaderEnabled ? state._uvHitNodes.length : 0),
+        getContext: () => ({
+          documentTitle: trDocTitle,
+          codebookCodes: activeCodebookCodes,
+        }),
+        getNavStatus: () => ({
+          current: state._uvHitNodes.length && state.uvNavHitIndex >= 0 ? state.uvNavHitIndex + 1 : 0,
+          total: state._uvHitNodes.length,
+        }),
+        onNavigateHit: (delta) => {
+          if (!state.uvReaderEnabled) {
+            state.uvReaderEnabled = true;
+            state.uvNavHitIndex = -1;
+            paintZoteroTranscriptReaderList();
+            if (uvToolbarCtrl && typeof uvToolbarCtrl.syncUvCluster === "function") {
+              uvToolbarCtrl.syncUvCluster();
+            }
+          }
+          const total = state._uvHitNodes.length;
+          if (!total) return;
+          const step = Number(delta) < 0 ? -1 : 1;
+          if (state.uvNavHitIndex < 0) {
+            state.uvNavHitIndex = step > 0 ? 0 : total - 1;
+          } else {
+            state.uvNavHitIndex = (state.uvNavHitIndex + step + total) % total;
+          }
+          syncFocusedZoteroUvHit(true);
+        },
+        onToggled: () => {
+          paintZoteroTranscriptReaderList();
+          if (uvToolbarCtrl && typeof uvToolbarCtrl.syncUvCluster === "function") {
+            uvToolbarCtrl.syncUvCluster();
+          }
+        },
+        onLensChanged: () => {
+          if (state.uvReaderEnabled) {
+            paintZoteroTranscriptReaderList();
+            if (uvToolbarCtrl && typeof uvToolbarCtrl.syncUvCluster === "function") {
+              uvToolbarCtrl.syncUvCluster();
+            }
+          }
+        },
+      });
     }
+
+    if (pgzUv && typeof pgzUv.subscribeZoteroUvLens === "function") {
+      state._unsubUvReader = pgzUv.subscribeZoteroUvLens(window, () => {
+        if (!cueListHost.isConnected) {
+          if (typeof state._unsubUvReader === "function") state._unsubUvReader();
+          state._unsubUvReader = null;
+          return;
+        }
+        if (state.uvReaderEnabled) {
+          paintZoteroTranscriptReaderList();
+          if (uvToolbarCtrl && typeof uvToolbarCtrl.syncUvCluster === "function") {
+            uvToolbarCtrl.syncUvCluster();
+          }
+        }
+      });
+    }
+
     body.appendChild(cuePane);
   }
 
@@ -2445,6 +2960,13 @@
     toolbar.appendChild(left);
 
     const right = el(doc, "div", "zqs-row");
+    const activeTriCode =
+      state.selectedCode ||
+      (state.index.flatCodes && state.index.flatCodes[0] && state.index.flatCodes[0].path) ||
+      "";
+    if (state.selectedCode) {
+      mountZoteroCodeLiteratureBridgeButtons(doc, right, state.selectedCode, { small: false });
+    }
     const blockMd = qdaCore.buildTriangulatedBlockMarkdown(tri);
 
     const copyBtn = el(doc, "button", "zqs-btn", "Copy Triangulated Block");
@@ -2557,8 +3079,17 @@
       : tri.allMatches;
     litPane.appendChild(el(doc, "div", "zqs-pane-head", `Triangulated Zotero Literature (${litRows.length})`));
     const litList = el(doc, "div", "zqs-seg-list");
+    const samplingCode =
+      activeTriCode ||
+      (tri.empiricalSegments && tri.empiricalSegments[0] && tri.empiricalSegments[0].codes && tri.empiricalSegments[0].codes[0]) ||
+      "";
+    if (samplingCode && (litRows.length === 0 || tri.allMatches.length <= 2)) {
+      renderZoteroTheoreticalSamplingCard(doc, litList, samplingCode, tri.allMatches.length, litRows.length === 0);
+    }
     if (!litRows.length) {
-      litList.appendChild(el(doc, "div", "zqs-banner-desc", "No matching Zotero literature records yet for this code."));
+      if (!samplingCode) {
+        litList.appendChild(el(doc, "div", "zqs-banner-desc", "No matching Zotero literature records yet for this code."));
+      }
     } else {
       mountProgressiveList(
         doc,
@@ -3182,5 +3713,10 @@
       await applyLaunchRequest(args);
     },
     applyLaunchRequest,
+    getActiveCodebookCodes: buildActiveCodebookCodesFromState,
+    getActiveProject: () => ({
+      name: "Qualitative Studio Codebook",
+      codes: buildActiveCodebookCodesFromState(),
+    }),
   };
 })();

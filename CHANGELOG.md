@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.8] - 2027-01-02
+
+### Added & Improved
+- Summit Cohesion Release: Empirical × Literature `🧭 Search Literature` referral into Library Sentinel, 2-way `🟣 + UV Skim` codebook term export into shared UV Skim Lens storage, Studio Guide v10, and deterministic Atelier Cart fingerprint persistence.
+
 ## [1.0.7] - 2027-01-01
 
 - Synced 17-way Pipeline & Visual Studio Guide catalog (api._rev = 5) and updated GitHub README documentation, Companion Suite table, and APA 7 / BibTeX metadata.

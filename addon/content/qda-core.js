@@ -2410,6 +2410,106 @@
       .trim();
   }
 
+  const CODE_QUERY_NOISE_RE = /^(?:slot|code|codes|theme|themes|tag|tags|rq\d*|sq\d*|p\d{1,3}|c\d{1,3})$/i;
+  const CODE_DESC_STOPWORDS = new Set([
+    ...TRI_STOPWORDS,
+    "also", "been", "both", "case", "cases", "code", "coded", "codes", "coding",
+    "data", "describe", "describes", "discussion", "document", "documents",
+    "each", "excerpt", "excerpts", "example", "examples", "here",
+    "informant", "informants", "interview", "interviewee", "interviews",
+    "mention", "mentions", "note", "notes", "only", "participant", "quote",
+    "quotes", "segment", "segments", "source", "sources", "statement",
+    "statements", "study", "theme", "themes", "transcript", "transcripts",
+    "used", "uses", "using", "within", "without",
+  ]);
+
+  function splitCodeQueryWords(rawSegment) {
+    const seg = String(rawSegment == null ? "" : rawSegment)
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[/_:\\.,;|+()-]+/g, " ")
+      .trim();
+    if (!seg) return [];
+    const tokens = [];
+    for (const part of seg.split(/\s+/)) {
+      const clean = part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
+      if (!clean) continue;
+      if (isHexOrNumericToken(clean)) continue;
+      if (CODE_QUERY_NOISE_RE.test(clean)) continue;
+      if (clean.length < 2 && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(clean)) continue;
+      tokens.push(clean);
+    }
+    return tokens;
+  }
+
+  function codeTagToLiteratureQuery(codeTag, codeDescription) {
+    let rawTag = "";
+    let rawDesc = typeof codeDescription === "string" ? codeDescription : "";
+    if (codeTag && typeof codeTag === "object") {
+      rawTag = String(codeTag.path || codeTag.tag || codeTag.code || codeTag.name || codeTag.label || "");
+      if (!rawDesc && typeof codeTag.description === "string") {
+        rawDesc = codeTag.description;
+      }
+    } else if (typeof codeTag === "string") {
+      rawTag = codeTag;
+    }
+
+    const normPath = normalizeCodePath(rawTag) || String(rawTag || "").replace(/^#+/, "").trim();
+    const seen = new Set();
+    const out = [];
+    const pushUnique = (tok) => {
+      const low = String(tok || "").trim().toLowerCase();
+      if (!low || seen.has(low)) return;
+      seen.add(low);
+      out.push(low);
+    };
+
+    if (normPath && !/^slot-[1-9]$/i.test(normPath)) {
+      const segments = normPath.replace(/::/g, "/").split("/");
+      for (let i = 0; i < segments.length; i++) {
+        const words = splitCodeQueryWords(segments[i]);
+        for (let j = 0; j < words.length; j++) {
+          pushUnique(words[j]);
+        }
+      }
+    }
+
+    const cleanDesc = stripLiteratureHtmlMarkup(rawDesc);
+    if (cleanDesc && out.length < 3) {
+      const descWords = splitCodeQueryWords(cleanDesc);
+      for (let i = 0; i < descWords.length && out.length < 5; i++) {
+        const w = descWords[i];
+        if (w.length < 3 || CODE_DESC_STOPWORDS.has(w)) continue;
+        pushUnique(w);
+      }
+    }
+
+    return out.slice(0, 7).join(" ").slice(0, 160).trim();
+  }
+
+  function codeTagToUvSkimPhrase(codeTag, codeDescription) {
+    let rawTag = "";
+    let rawDesc = typeof codeDescription === "string" ? codeDescription : "";
+    if (codeTag && typeof codeTag === "object") {
+      rawTag = String(codeTag.path || codeTag.tag || codeTag.code || codeTag.name || codeTag.label || "");
+      if (!rawDesc && typeof codeTag.description === "string") {
+        rawDesc = codeTag.description;
+      }
+    } else if (typeof codeTag === "string") {
+      rawTag = codeTag;
+    }
+    const normPath = normalizeCodePath(rawTag) || String(rawTag || "").replace(/^#+/, "").trim();
+    if (normPath && !/^slot-[1-9]$/i.test(normPath)) {
+      const segments = normPath.replace(/::/g, "/").split("/").filter(Boolean);
+      for (let i = segments.length - 1; i >= 0; i--) {
+        const leafWords = splitCodeQueryWords(segments[i]);
+        if (leafWords.length >= 2 || (leafWords.length === 1 && leafWords[0].length >= 4)) {
+          return leafWords.join(" ").slice(0, 80).trim();
+        }
+      }
+    }
+    return codeTagToLiteratureQuery(rawTag, rawDesc).slice(0, 80).trim();
+  }
+
   function extractLiteratureRecordsFromMarkdown(mdText, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const raw = String(mdText || "");
@@ -2691,6 +2791,8 @@
     buildCodebookEvolutionSankeyModel,
     renderCodebookEvolutionSankeySVG,
     extractLiteratureRecordsFromMarkdown,
+    codeTagToLiteratureQuery,
+    codeTagToUvSkimPhrase,
     buildTriangulationMatrix,
     buildTriangulatedBlockMarkdown,
   };

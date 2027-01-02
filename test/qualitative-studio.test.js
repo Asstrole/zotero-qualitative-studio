@@ -51,13 +51,13 @@ function loadBootstrapHarness({ loadSubScriptImpl, reason = 5 }) {
   };
   vm.runInNewContext(src, ctx);
   return {
-    run: () => ctx.startup({ id: "zotero-qualitative-studio@asstrole", version: "1.0.7", rootURI: "jar:file:///zqs.xpi!/" }, reason),
+    run: () => ctx.startup({ id: "zotero-qualitative-studio@asstrole", version: "1.0.8", rootURI: "jar:file:///zqs.xpi!/" }, reason),
     getDestructCount: () => destructCount,
   };
 }
 
 test("DEFAULT_VERSION matches addon/manifest.json (1.0.1) and Zotero 7-11 range", () => {
-  assert.equal(adapter.DEFAULT_VERSION, "1.0.7");
+  assert.equal(adapter.DEFAULT_VERSION, "1.0.8");
   assert.equal(adapter.DEFAULT_VERSION, manifest.version);
   assert.equal(manifest.applications.zotero.id, "zotero-qualitative-studio@asstrole");
   assert.equal(manifest.applications.zotero.strict_min_version, "6.999");
@@ -81,25 +81,25 @@ test("zoteroNoteHtmlToCodedMarkdown preserves Note-Taker marks, subcodes, and in
   const html = `
     <div data-schema-version="9">
       <h1>Interview Field Note</h1>
-      <p><mark data-taxonomy="slot-4" data-tnt-subcode="provenance/custody/ledger">Custodial lineage anchors collector confidence.</mark> #authenticity/origin</p>
+      <p><mark data-taxonomy="slot-4" data-tnt-subcode="provenance/custody/ledger">Custodial lineage anchors collector confidence.</mark> #cognition/origin</p>
     </div>
   `;
   const md = adapter.zoteroNoteHtmlToCodedMarkdown(html, { title: "Interview Field Note" });
   const segs = qdaCore.extractCodedSegmentsFromMarkdown(md, "zotero://select/library/items/NOTE0001");
   assert.ok(segs.length >= 1);
   const allCodes = segs.flatMap((s) => s.codes);
-  assert.ok(allCodes.includes("authenticity/origin"));
+  assert.ok(allCodes.includes("cognition/origin"));
 });
 
 test("applyCodeRefactorToZoteroNoteHtml rewrites inline #codes and data-tnt-subcode with cascade while ignoring hex colors", () => {
-  const rawHtml = `<p style="color:#e879f9"><mark data-tnt-subcode="auth/origin/studio">Studio aura</mark> #auth/origin #auth/origin/studio #unrelated/code</p>`;
-  const res = adapter.applyCodeRefactorToZoteroNoteHtml(rawHtml, "auth/origin", "authenticity/lineage", { cascade: true });
+  const rawHtml = `<p style="color:#e879f9"><mark data-tnt-subcode="auth/origin/studio">Studio schema</mark> #auth/origin #auth/origin/studio #unrelated/code</p>`;
+  const res = adapter.applyCodeRefactorToZoteroNoteHtml(rawHtml, "auth/origin", "cognition/lineage", { cascade: true });
   assert.equal(res.changed, true);
   assert.equal(res.count, 3);
   assert.match(res.html, /#e879f9/, "Must not alter CSS hex color");
-  assert.match(res.html, /data-tnt-subcode="authenticity\/lineage\/studio"/);
-  assert.match(res.html, /#authenticity\/lineage\b/);
-  assert.match(res.html, /#authenticity\/lineage\/studio\b/);
+  assert.match(res.html, /data-tnt-subcode="cognition\/lineage\/studio"/);
+  assert.match(res.html, /#cognition\/lineage\b/);
+  assert.match(res.html, /#cognition\/lineage\/studio\b/);
   assert.match(res.html, /#unrelated\/code\b/);
 });
 
@@ -108,23 +108,23 @@ test("buildQualitativeIndexFromItems harvests Zotero notes, PDF annotations, mem
     {
       id: 10,
       key: "LIT00010",
-      title: "The Psychology of Authenticity",
+      title: "The Psychology of Cognition",
       date: "2019",
-      extra: "Citation Key: newman2019",
-      abstractNote: "Historical authenticity relies on custodial provenance from the studio.",
-      tags: ["#authenticity/origin"],
+      extra: "Citation Key: sweller1988",
+      abstractNote: "Historical cognition relies on custodial provenance from the studio.",
+      tags: ["#cognition/origin"],
       childNotes: [
         {
           id: 11,
           key: "NOTE0011",
           tags: ["#qualitative-transcript"],
-          html: "<p>- [00:00:04.100 - 00:00:07.800] <strong>Participant P01:</strong> <mark>Custodial lineage from the studio anchors trust.</mark> #authenticity/origin</p>",
+          html: "<p>- [00:00:04.100 - 00:00:07.800] <strong>Participant P01:</strong> <mark>Custodial lineage from the studio anchors trust.</mark> #cognition/origin</p>",
         },
         {
           id: 12,
           key: "MEMO0012",
           tags: ["#qualitative-memo"],
-          html: "<h1>Studio Lineage Memo</h1><p>Participants link provenance directly to historical contagion. #authenticity/origin</p>",
+          html: "<h1>Studio Lineage Memo</h1><p>Participants link provenance directly to historical contagion. #cognition/origin</p>",
         },
       ],
       attachments: [
@@ -138,7 +138,7 @@ test("buildQualitativeIndexFromItems harvests Zotero notes, PDF annotations, mem
               annotationPageLabel: "14",
               annotationColor: "#5FB236",
               annotationText: "Unbroken provenance sustains perceived creator contagion.",
-              annotationComment: "#authenticity/origin/contagion",
+              annotationComment: "#cognition/origin/contagion",
             },
           ],
         },
@@ -152,7 +152,7 @@ test("buildQualitativeIndexFromItems harvests Zotero notes, PDF annotations, mem
   assert.equal(idx.transcripts[0].cues.length, 1);
   assert.equal(idx.literatureRecords.length, 1);
   assert.equal(idx.literatureRecords[0].excerpts.length, 2);
-  const tri = qdaCore.buildTriangulationMatrix("authenticity/origin", idx.segments, idx.literatureRecords);
+  const tri = qdaCore.buildTriangulationMatrix("cognition/origin", idx.segments, idx.literatureRecords);
   assert.ok(tri.empiricalCount >= 1);
   assert.ok(tri.allMatches.length >= 1);
 });
@@ -177,7 +177,7 @@ test("REFI-QDA .qdpx / .qdc pure-JS round-trip, synthetic WAV demo, and IRB Shie
       docTitle: "Transcript P01",
       lineNumber: 1,
       text: scrubbed,
-      codes: ["authenticity/origin"],
+      codes: ["cognition/origin"],
     },
   ];
   const tree = qdaCore.buildCodebookTree(segs, {});
@@ -210,7 +210,7 @@ test("extractReferencedNoteKey & buildQualitativeIndexFromItems resolve #zotero/
     {
       id: 90,
       key: "PAR90000",
-      title: "Blockchain Art Primer",
+      title: "Blockchain Lab Primer",
       date: "2021",
       childNotes: [{ id: 91, key: "CHLD9001", html: "<p><mark>Child synthesis note excerpt</mark> #theme/sub</p>" }],
       attachments: [
@@ -223,7 +223,7 @@ test("extractReferencedNoteKey & buildQualitativeIndexFromItems resolve #zotero/
               key: "ANN90003",
               annotationPageLabel: "25",
               annotationColor: "#2EA8E5",
-              annotationText: "A Brief Liberal-Arts History of Blockchain",
+              annotationText: "A Brief Liberal-Labs History of Blockchain",
               annotationComment: "#zotero/note/u/BKXPXXHZ",
             },
           ],
@@ -350,7 +350,7 @@ test("B5-S1-F04 & B5-S1-F07: buildQualitativeIndexFromItems unwraps parseAnalyti
       key: "MEMO0501",
       itemType: "note",
       isNote: () => true,
-      tags: ["#qualitative-memo", "#authenticity/aporia", "#zotero/note/u/MEMO0501", "#ai-first-pass"],
+      tags: ["#qualitative-memo", "#cognition/aporia", "#zotero/note/u/MEMO0501", "#ai-first-pass"],
       getNoteTitle: () => "Reflexive Memo on Studio Lineage",
       getNote: () => "<h1>Reflexive Memo on Studio Lineage</h1><p>Collectors contrast technical hashes with studio history #provenance/lineage.</p>",
     },
@@ -358,7 +358,7 @@ test("B5-S1-F04 & B5-S1-F07: buildQualitativeIndexFromItems unwraps parseAnalyti
   assert.equal(idx.memos.length, 1);
   assert.equal(idx.memos[0].title, "Reflexive Memo on Studio Lineage");
   assert.match(idx.memos[0].body, /Collectors contrast technical hashes/);
-  assert.ok(idx.memos[0].codes.includes("authenticity/aporia"));
+  assert.ok(idx.memos[0].codes.includes("cognition/aporia"));
   assert.ok(idx.memos[0].codes.includes("provenance/lineage"));
   assert.ok(!idx.memos[0].codes.some((c) => /zotero\/note|ai-first-pass|qualitative-memo/i.test(c)));
   assert.ok(!idx.flatCodes.some((c) => /zotero\/note|ai-first-pass|qualitative-memo/i.test(c.path)));
@@ -366,14 +366,14 @@ test("B5-S1-F04 & B5-S1-F07: buildQualitativeIndexFromItems unwraps parseAnalyti
 
 test("B6-S2-F02: 0-arg getQualitativeCodebookPayload synthesizes live codebook from registered definitions and returns both qdcXml and xml", () => {
   adapter.saveCodeDefinitions({
-    "authenticity/provenance": { color: "#e879f9", description: "Studio lineage verification" },
-    "authenticity/aporia": { color: "#38bdf8", description: "Ontological tension" },
+    "cognition/provenance": { color: "#e879f9", description: "Studio lineage verification" },
+    "cognition/aporia": { color: "#38bdf8", description: "Ontological tension" },
   });
   const payload = adapter.getQualitativeCodebookPayload();
   assert.ok(payload && payload.codeCount >= 2, `expected >=2 codes from 0-arg call, got ${payload && payload.codeCount}`);
   assert.equal(typeof payload.qdcXml, "string");
   assert.equal(payload.qdcXml, payload.xml);
-  assert.match(payload.qdcXml, /<Code\b[^>]*name="authenticity"/);
+  assert.match(payload.qdcXml, /<Code\b[^>]*name="cognition"/);
   assert.match(payload.qdcXml, /<Code\b[^>]*name="provenance"/);
   adapter.saveCodeDefinitions({});
 });

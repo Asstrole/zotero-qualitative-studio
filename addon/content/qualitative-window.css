@@ -253,11 +253,20 @@
 }
 
 .zqs-tab-btn.is-active {
-  background: var(--zqs-accent-soft);
+  background: linear-gradient(180deg, rgba(232, 121, 249, 0.24) 0%, rgba(192, 38, 211, 0.1) 100%);
   color: var(--zqs-fg);
-  font-weight: 700;
-  border-color: transparent;
+  font-weight: 760;
+  border-color: rgba(232, 121, 249, 0.46);
   border-bottom: 2.5px solid var(--zqs-accent);
+  box-shadow: inset 0 1px 0 rgba(250, 232, 255, 0.22);
+}
+
+.zqs-root[data-theme="light"] .zqs-tab-btn.is-active {
+  background: linear-gradient(180deg, #fae8ff 0%, #ffffff 100%);
+  color: #86198f;
+  border-color: rgba(162, 28, 175, 0.4);
+  border-bottom: 2.5px solid #a21caf;
+  box-shadow: inset 0 1px 0 #ffffff;
 }
 
 .zqs-btn {
@@ -1362,6 +1371,43 @@ input[type="search"].zqs-input {
   cursor: pointer;
 }
 
+.zqs-cue-reader-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zqs-cue-reader-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.zqs-seg-card.is-coded-sovereign {
+  border-left: 3px solid var(--zqs-code-c, #e879f9);
+}
+
+.zqs-seg-list.is-aa-uv-skim-on .zqs-seg-card:not(.is-coded-sovereign) .aa-zuv-plain {
+  opacity: var(--aa-uv-dim-opacity, 0.72);
+}
+
+.zqs-seg-list .aa-zuv-tok.is-uv-nav-focus {
+  outline: 1.5px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.zqs-sovereign-coded-inline {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(232, 121, 249, 0.16);
+  border-bottom: 1.5px solid #e879f9;
+  font-weight: 600;
+}
+
 .zqs-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1415,4 +1461,71 @@ input[type="search"].zqs-input {
   .zqs-btn {
     transition: none;
   }
+}
+
+/* ── I-6 Constant-Comparison Literature Search & Portable UV Skim Bridge ── */
+.zqs-tri-sampling-card {
+  border-left: 3px solid #a855f7;
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.11) 0%, rgba(20, 184, 166, 0.06) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+:root[data-theme="light"] .zqs-tri-sampling-card,
+.zqs-root[data-theme="light"] .zqs-tri-sampling-card {
+  background: linear-gradient(180deg, rgba(243, 232, 255, 0.78) 0%, rgba(240, 253, 250, 0.78) 100%);
+  border-color: rgba(147, 51, 234, 0.28);
+  border-left: 3px solid #9333ea;
+}
+
+.zqs-tri-sampling-kicker {
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #c084fc;
+}
+
+:root[data-theme="light"] .zqs-tri-sampling-kicker,
+.zqs-root[data-theme="light"] .zqs-tri-sampling-kicker {
+  color: #7e22ce;
+}
+
+.zqs-tri-sampling-copy {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--zqs-fg);
+}
+
+.zqs-tri-sampling-actions {
+  flex-wrap: wrap;
+}
+
+.zqs-lit-bridge-btn.is-sentinel-search {
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
+.zqs-lit-bridge-btn.is-sentinel-search:hover {
+  border-color: #14b8a6;
+  background: rgba(20, 184, 166, 0.16);
+}
+
+.zqs-lit-bridge-btn.is-uv-pin {
+  border-color: rgba(192, 132, 252, 0.45);
+}
+
+.zqs-lit-bridge-btn.is-uv-pin:hover,
+.zqs-lit-bridge-btn.is-uv-pin.is-uv-pinned {
+  border-color: #a855f7;
+  background: rgba(168, 85, 247, 0.18);
+}
+
+:root[data-theme="light"] .zqs-lit-bridge-btn.is-uv-pin:hover,
+:root[data-theme="light"] .zqs-lit-bridge-btn.is-uv-pin.is-uv-pinned,
+.zqs-root[data-theme="light"] .zqs-lit-bridge-btn.is-uv-pin:hover,
+.zqs-root[data-theme="light"] .zqs-lit-bridge-btn.is-uv-pin.is-uv-pinned {
+  border-color: #9333ea;
+  background: #f3e8ff;
+  color: #581c87;
 }

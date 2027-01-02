@@ -300,8 +300,8 @@
     const titledRe = /(?:^|[^\p{L}\p{N}_])((?:Dr|Prof|Professor|Ms|Mrs|Mr|Mx)\.?[ \t]+[\p{Lu}][\p{L}'\u2019-]{1,32}(?:[ \t]+[\p{Lu}][\p{L}'\u2019-]{1,32}){0,2})(?=$|[^\p{L}\p{N}_])/gu;
     while ((m = titledRe.exec(src)) !== null) pushCand(m[1], "person", "Titled person name");
 
-    // 4. Clinical / institutional / gallery site names — Unicode letters (zero lookbehinds)
-    const siteRe = /(?:^|[^\p{L}\p{N}_])((?:St\.?[ \t]+[\p{Lu}][\p{L}'\u2019-]+|[\p{Lu}][\p{L}'\u2019-]+(?:[ \t]+[\p{Lu}][\p{L}'\u2019-]+){0,2})[ \t]+(?:Hospital|Clinic|Gallery|Museum|Foundation|University|Institute|Center|Centre|Archive))(?=$|[^\p{L}\p{N}_])/gu;
+    // 4. Clinical / institutional / campus site names — Unicode letters (zero lookbehinds)
+    const siteRe = /(?:^|[^\p{L}\p{N}_])((?:St\.?[ \t]+[\p{Lu}][\p{L}'\u2019-]+|[\p{Lu}][\p{L}'\u2019-]+(?:[ \t]+[\p{Lu}][\p{L}'\u2019-]+){0,2})[ \t]+(?:Hospital|Clinic|Institute|Foundation|Foundation|University|Institute|Center|Centre|Archive))(?=$|[^\p{L}\p{N}_])/gu;
     while ((m = siteRe.exec(src)) !== null) pushCand(m[1], "site", "Institution / site name");
 
     // 5. Optional extra custom names (e.g. from local Ollama NER or user list)
